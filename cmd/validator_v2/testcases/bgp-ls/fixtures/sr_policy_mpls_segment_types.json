@@ -32,7 +32,7 @@
         "exclude_srlgs": [1001],
         "bandwidth": 8000000,
         "disjoint_group": {"request_flags": 8, "status_flags": 4, "group_id": 11},
-        "bidirectional_group": {"flags": 128, "group_id": 12},
+        "bidirectional_group": {"flags": 32768, "group_id": 12},
         "metric": {"metric_type": 5, "flags": 32, "metric_margin": 10, "metric_bound": 20000}
       },
       "segment_lists": [

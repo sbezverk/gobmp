@@ -19,7 +19,7 @@
       "isis_area_identifiers": ["49.0001", "49.0002"],
       "ipv4_router_ids": ["192.0.2.1"],
       "ipv6_router_ids": ["2001:db8::1"],
-      "srv6_capabilities": {"flags": 1},
+      "srv6_capabilities": {"flags": 16384},
       "msds": [{"type": 1, "value": 10}, {"type": 2, "value": 8}],
       "sr_algorithms": [0, 1],
       "s_bfd_discriminators": [1001, 1002],

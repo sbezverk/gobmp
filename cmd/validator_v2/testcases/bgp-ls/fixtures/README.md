@@ -6,11 +6,9 @@ case uses SAFI 71 (`address_family: "bgp-ls"`) and the testbed IPv6 next hop
 `fd00:100::2`. For another lab, replace `next_hops` with the injector's
 reachable BGP next hop, using the address family of that BGP session.
 
-The cases combine many valid attributes into each route so a small manual run
-can cover many decoder paths. They are generated and validated as injector
-requests; they are not wired into Gobmp's CI yet. The current Gobmp CI has
-RFC-focused Go tests, and these request fixtures are intended for manual
-validation now and validator-v2 integration in a later step.
+The cases combine many valid attributes into each route to cover multiple
+decoder paths. They are converted into test cases and run as part of Gobmp's
+CI/CD pipeline, providing ongoing regression coverage for BGP-LS decoding.
 
 ## Fixture coverage
 
@@ -65,5 +63,5 @@ Example manual request:
 ```sh
 curl --fail-with-body -sS -X POST http://127.0.0.1:8080/v1/routes \
   -H 'content-type: application/json' \
-  --data-binary @testdata/injection_cases/gobmp/bgp_ls/node_isis_attributes.json
+  --data-binary @./cmd/validator_v2/testxases/bgp-ls/fixtures/node_isis_attributes.json
 ```

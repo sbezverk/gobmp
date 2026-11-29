@@ -71,10 +71,6 @@
           ],
           "te_default_metric": 20,
           "link_protection_type": 1,
-          "mpls_protocol_mask": {
-            "ldp": true,
-            "rsvp_te": true
-          },
           "igp_metric": 10,
           "shared_risk_link_groups": [
             101,
@@ -239,8 +235,6 @@
         1600000
       ],
       "te_default_metric": 20,
-      "link_protection": 1,
-      "mpls_proto_mask": 192,
       "igp_metric": 10,
       "srlg": [
         101
