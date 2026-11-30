@@ -235,7 +235,8 @@
       "te_default_metric": 20,
       "igp_metric": 10,
       "srlg": [
-        101
+        101,
+        202
       ],
       "opaque_link_attribute": [
         "01020304"
