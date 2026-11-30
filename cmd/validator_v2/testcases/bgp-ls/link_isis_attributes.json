@@ -114,9 +114,7 @@
             {
               "flags": 32,
               "weight": 10,
-              "sid_value": 16019,
-              "peer_as_number": 65001,
-              "peer_bgp_identifier": "192.0.2.9"
+              "sid_value": 16019
             }
           ],
           "peer_adjacency_sids": [
@@ -314,6 +312,18 @@
         }
       ],
       "unknown_bgp_ls_tlvs": [
+        {
+          "type": 1101,
+          "value_hex": "200a000000003e93"
+        },
+        {
+          "type": 1102,
+          "value_hex": "0014000000003e94"
+        },
+        {
+          "type": 1103,
+          "value_hex": "001e000000003e95"
+        },
         {
           "type": 65002,
           "value_hex": "010203"

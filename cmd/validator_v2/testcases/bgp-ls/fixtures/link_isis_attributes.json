@@ -41,7 +41,7 @@
       "lan_adjacency_sids": [
         {"flags": 176, "weight": 15, "neighbor_id": "0000.0000.0002", "sid_value": 16018}
       ],
-      "peer_node_sids": [{"flags": 32, "weight": 10, "sid_value": 16019, "peer_as_number": 65001, "peer_bgp_identifier": "192.0.2.9"}],
+      "peer_node_sids": [{"flags": 32, "weight": 10, "sid_value": 16019}],
       "peer_adjacency_sids": [{"flags": 0, "weight": 20, "sid_value": 16020}],
       "peer_set_sids": [{"flags": 0, "weight": 30, "sid_value": 16021}],
       "unidirectional_link_delay": 1200,
