@@ -34,7 +34,7 @@
       "unidirectional_residual_bandwidth": 6000000,
       "unidirectional_available_bandwidth": 5000000,
       "unidirectional_utilized_bandwidth": 2000000,
-      "application_specific_attributes": [{"standard_application_mask": [0, 0, 0, 1], "attributes": [{"type": 1088, "value_hex": "00000064"}]}]
+      "application_specific_attributes": [{"standard_application_mask": [64, 0, 0, 0], "attributes": [{"type": 1088, "value_hex": "00000064"}]}]
     }
   },
   "origin": "igp",

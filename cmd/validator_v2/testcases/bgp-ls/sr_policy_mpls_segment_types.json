@@ -51,7 +51,7 @@
             }
           ],
           "constraints": {
-            "flags": 32768,
+            "flags": 0,
             "multi_topology_id": 4,
             "algorithm": 128,
             "exclude_any_affinity": [
@@ -160,7 +160,19 @@
       "action": "add",
       "domain_id": 0,
       "protocol_id": 9,
-      "local_ipv4_router_id": "192.0.2.1"
+      "local_ipv4_router_id": "192.0.2.1",
+      "descriptor": {
+        "protocol_origin": 3,
+        "endpoint": "192.0.2.9",
+        "policy_color": 100,
+        "originator_as": 65000,
+        "originator_addr": "192.0.2.1",
+        "discriminator": 1001,
+        "flags": {
+          "e_flag": false,
+          "o_flag": false
+        }
+      }
     }
   },
   "expect": {
@@ -207,6 +219,7 @@
           }
         },
         "constraints": {
+          "d_flag": false,
           "mtid": 4,
           "algorithm": 128,
           "subtlv": {
@@ -252,25 +265,81 @@
             "weight": 100,
             "subtlv": [
               {
-                "segment_type": 1
+                "segment_type": 1,
+                "s_flag": true,
+                "e_flag": true,
+                "v_flag": true,
+                "r_flag": false,
+                "a_flag": false,
+                "sid": {
+                  "label": 16001
+                }
               },
               {
-                "segment_type": 3
+                "segment_type": 3,
+                "s_flag": true,
+                "e_flag": true,
+                "v_flag": true,
+                "r_flag": false,
+                "a_flag": false,
+                "sid": {
+                  "label": 16003
+                }
               },
               {
-                "segment_type": 4
+                "segment_type": 4,
+                "s_flag": true,
+                "e_flag": true,
+                "v_flag": true,
+                "r_flag": false,
+                "a_flag": false,
+                "sid": {
+                  "label": 16004
+                }
               },
               {
-                "segment_type": 5
+                "segment_type": 5,
+                "s_flag": true,
+                "e_flag": true,
+                "v_flag": true,
+                "r_flag": false,
+                "a_flag": false,
+                "sid": {
+                  "label": 16005
+                }
               },
               {
-                "segment_type": 6
+                "segment_type": 6,
+                "s_flag": true,
+                "e_flag": true,
+                "v_flag": true,
+                "r_flag": false,
+                "a_flag": false,
+                "sid": {
+                  "label": 16006
+                }
               },
               {
-                "segment_type": 7
+                "segment_type": 7,
+                "s_flag": true,
+                "e_flag": true,
+                "v_flag": true,
+                "r_flag": false,
+                "a_flag": false,
+                "sid": {
+                  "label": 16007
+                }
               },
               {
-                "segment_type": 8
+                "segment_type": 8,
+                "s_flag": true,
+                "e_flag": true,
+                "v_flag": true,
+                "r_flag": false,
+                "a_flag": false,
+                "sid": {
+                  "label": 16008
+                }
               }
             ]
           }

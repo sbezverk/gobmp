@@ -26,7 +26,7 @@
         {"flags": 32768, "sid": "2001:db8:100::100", "specified_sid": "2001:db8:100::101", "sid_structure": {"locator_block_length": 32, "locator_node_length": 16, "function_length": 16, "argument_length": 0}}
       ],
       "constraints": {
-        "flags": 0,
+        "flags": 32768,
         "multi_topology_id": 5,
         "algorithm": 0,
         "exclude_any_affinity": [5],

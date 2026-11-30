@@ -66,7 +66,7 @@
           ],
           "ranges": [
             {
-              "flags": 120,
+              "flags": 32,
               "range_size": 64,
               "prefix_sids": [
                 {
@@ -145,6 +145,13 @@
           }
         ],
         "range": {
+          "flags": {
+            "f_flag": false,
+            "m_flag": false,
+            "s_flag": true,
+            "d_flag": false,
+            "a_flag": false
+          },
           "range_size": 64,
           "prefix_sid": [
             {

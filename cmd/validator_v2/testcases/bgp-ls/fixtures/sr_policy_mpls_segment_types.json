@@ -23,7 +23,7 @@
       "candidate_path_state": {"priority": 100, "flags": 0, "preference": 200},
       "binding_sids": [{"flags": 16384, "sid": "24001", "specified_sid": "24002"}],
       "constraints": {
-        "flags": 32768,
+        "flags": 0,
         "multi_topology_id": 4,
         "algorithm": 128,
         "exclude_any_affinity": [1, 2],

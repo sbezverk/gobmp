@@ -117,10 +117,10 @@
           "application_specific_attributes": [
             {
               "standard_application_mask": [
+                64,
                 0,
                 0,
-                0,
-                1
+                0
               ],
               "attributes": [
                 {
@@ -179,7 +179,8 @@
       "te_default_metric": 30,
       "igp_metric": 20,
       "srlg": [
-        301
+        301,
+        302
       ],
       "ls_adjacency_sid": [
         {
@@ -245,7 +246,7 @@
       "app_spec_link_attr": [
         {
           "saibm_length": 4,
-          "std_app_id_bit_mask": "AAAAAQ==",
+          "std_app_id_bit_mask": "QAAAAA==",
           "sub_tlvs": [
             {
               "sub_tlv_type": 1088,

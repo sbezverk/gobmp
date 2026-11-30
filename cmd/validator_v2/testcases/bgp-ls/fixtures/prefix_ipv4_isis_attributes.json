@@ -20,7 +20,7 @@
       "prefix_attribute_flags": {"flags": [128, 0, 0, 0]},
       "prefix_sids": [{"flags": 12, "algorithm": 0, "value": 16024, "is_label": true}],
       "ranges": [
-        {"flags": 120, "range_size": 64, "prefix_sids": [{"flags": 0, "algorithm": 0, "value": 12345}]}
+        {"flags": 32,"range_size": 64, "prefix_sids": [{"flags": 0, "algorithm": 0, "value": 12345}]}
       ],
       "source_router_identifiers": ["192.0.2.4"],
       "flexible_algorithm_metrics": [{"algorithm": 128, "metric": 85}],
