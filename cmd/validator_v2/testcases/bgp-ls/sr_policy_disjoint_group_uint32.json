@@ -74,7 +74,7 @@
               "group_id": 11
             },
             "bidirectional_group": {
-              "flags": 128,
+              "flags": 16384,
               "group_id": 12
             },
             "metric": {

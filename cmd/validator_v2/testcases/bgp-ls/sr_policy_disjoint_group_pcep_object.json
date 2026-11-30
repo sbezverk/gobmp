@@ -74,7 +74,7 @@
               "pcep_association_object_hex": "28100018000000000002000bc0000201002e000480000000"
             },
             "bidirectional_group": {
-              "flags": 128,
+              "flags": 0,
               "group_id": 12
             },
             "metric": {
