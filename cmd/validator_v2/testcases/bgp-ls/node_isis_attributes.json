@@ -53,7 +53,7 @@
             "2001:db8::1"
           ],
           "srv6_capabilities": {
-            "flags": 1
+            "flags": 16384
           },
           "msds": [
             {
@@ -206,7 +206,7 @@
       },
       "srms_preference": 200,
       "srv6_capabilities_tlv": {
-        "o_flag": false
+        "o_flag": true
       },
       "flex_algo_definition": [
         {
