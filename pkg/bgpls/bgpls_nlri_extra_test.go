@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/sbezverk/gobmp/pkg/base"
@@ -285,20 +286,43 @@ func TestGetLSSRv6ENDXSID_Absent(t *testing.T) {
 	}
 }
 
-func TestGetLSSRv6ENDXSIDSkipsInvalidTLV(t *testing.T) {
-	t.Run("returns the valid SID that follows a truncated TLV", func(t *testing.T) {
-		// RFC 9514 §4.1: the End.X SID TLV value is at least 22 octets.
-		ls := &NLRI{LS: []TLV{{Type: 1106, Value: []byte{0}}, {Type: 1106, Value: make([]byte, 22)}}}
+func TestUnmarshalBGPLSNLRIRejectsMalformedSRv6TLV(t *testing.T) {
+	// RFC 9514 §4.1: End.X SID value is at least 22 octets; §8: SID Structure is 4.
+	tlv := func(typ uint16, value []byte) []byte {
+		return append(binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint16(nil, typ), uint16(len(value))), value...)
+	}
+	tests := []struct {
+		name    string
+		attr    []byte
+		wantErr string
+	}{
+		{name: "accepts a valid End.X SID and SID Structure", attr: append(tlv(1106, make([]byte, 22)), tlv(1252, []byte{40, 24, 16, 8})...)},
+		{name: "rejects a truncated End.X SID after a valid one", attr: append(tlv(1106, make([]byte, 22)), tlv(1106, []byte{0})...), wantErr: "malformed SRv6 TLV 1106"},
+		{name: "rejects a 3-octet SID Structure", attr: tlv(1252, []byte{40, 24, 16}), wantErr: "malformed SRv6 TLV 1252"},
+		// RFC 9514 §4.2: a 6-octet IS-IS neighbor ID, so sub-TLVs start at octet 28.
+		{name: "rejects an IS-IS LAN End.X SID whose sub-TLV value is truncated", attr: tlv(1107, append(make([]byte, 28), 0x04, 0xe4, 0, 4, 32)), wantErr: "malformed SRv6 TLV 1107"},
+		{name: "rejects an IS-IS LAN End.X SID whose sub-TLV header is truncated", attr: tlv(1107, append(make([]byte, 28), 0x04)), wantErr: "malformed SRv6 TLV 1107"},
+		{name: "rejects an IS-IS LAN End.X SID with reserved sub-TLV type 0", attr: tlv(1107, append(make([]byte, 28), 0, 0, 0, 0)), wantErr: "malformed SRv6 TLV 1107"},
+		{name: "rejects an IS-IS LAN End.X SID with a 3-octet SID Structure", attr: tlv(1107, append(make([]byte, 28), 0x04, 0xe4, 0, 3, 32, 16, 16)), wantErr: "malformed SRv6 TLV 1107"},
+		{name: "rejects an IS-IS LAN End.X SID whose SID Structure exceeds 128 bits", attr: tlv(1107, append(make([]byte, 28), 0x04, 0xe4, 0, 4, 32, 16, 80, 1)), wantErr: "malformed SRv6 TLV 1107"},
+		// A 4-octet OSPFv3 neighbor ID puts the sub-TLVs at octet 26.
+		{name: "rejects an OSPFv3 LAN End.X SID whose sub-TLV value is truncated", attr: tlv(1108, append(make([]byte, 26), 0x04, 0xe4, 0, 4, 32)), wantErr: "malformed SRv6 TLV 1108"},
+		{name: "leaves a short IS-IS LAN End.X SID to the per-TLV skip", attr: tlv(1107, []byte{0})},
+		{name: "rejects a truncated Endpoint Behavior", attr: tlv(1250, []byte{0}), wantErr: "malformed SRv6 TLV 1250"},
+		{name: "rejects a truncated BGP Peer Node SID", attr: tlv(1251, []byte{0}), wantErr: "malformed SRv6 TLV 1251"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := UnmarshalBGPLSNLRI(tc.attr)
 
-		got, err := ls.GetLSSRv6ENDXSID()
-
-		if err != nil {
-			t.Fatalf("GetLSSRv6ENDXSID() error = %v, want nil", err)
-		}
-		if len(got) != 1 || got[0].SID != "::" {
-			t.Errorf("GetLSSRv6ENDXSID() = %+v, want only SID ::", got)
-		}
-	})
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("UnmarshalBGPLSNLRI() error = %v, want nil", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("UnmarshalBGPLSNLRI() error = %v, want it to contain %q", err, tc.wantErr)
+			}
+		})
+	}
 }
 
 func TestGetNodeSRv6CapabilitiesTLV_Absent(t *testing.T) {

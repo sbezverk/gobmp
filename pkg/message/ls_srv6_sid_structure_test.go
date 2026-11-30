@@ -79,8 +79,13 @@ func TestPublishSRv6SIDStructureLength(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			published := publishLSRoute(t, nlri, messageInterASTLV(1252, tc.value), tc.isWithdraw, bmp.LSSRv6SIDMsg)
+			// RFC 9514 §7.1: Endpoint Behavior TLV, to show the whole attribute is discarded.
+			attribute := append(messageInterASTLV(1250, []byte{0, 1, 0, 0}), messageInterASTLV(1252, tc.value)...)
+			published := publishLSRoute(t, nlri, attribute, tc.isWithdraw, bmp.LSSRv6SIDMsg)
 
+			if _, present := published["srv6_endpoint_behavior"]; present != (tc.want != nil) {
+				t.Errorf("srv6_endpoint_behavior present = %t, want %t", present, tc.want != nil)
+			}
 			raw, present := published["srv6_sid_structure"]
 			if tc.want == nil {
 				if present {
@@ -110,7 +115,6 @@ func TestPublishLinkEndXSIDStructureLength(t *testing.T) {
 	invalidThenValid := append(endXSID(0x11, 40, 24, 16, 8, 0), endXSID(0x12, 40, 24, 16, 8)...)
 	decoded := []publishedSIDStructure{{LocatorBlock: 40, LocatorNode: 24, Function: 16, Argument: 8}}
 	first := []publishedEndXSID{{SID: "2001:db8:1::11", SubTLVs: decoded}}
-	second := []publishedEndXSID{{SID: "2001:db8:1::12", SubTLVs: decoded}}
 
 	tests := []struct {
 		name       string
@@ -122,15 +126,20 @@ func TestPublishLinkEndXSIDStructureLength(t *testing.T) {
 		{name: "omits srv6_endx_sid from an add when the SID Structure has three octets", attribute: endXSID(0x11, 40, 24, 16)},
 		{name: "omits srv6_endx_sid from an add when the SID Structure has five octets", attribute: endXSID(0x11, 40, 24, 16, 8, 0)},
 		{name: "publishes the decoded srv6_endx_sid in an add when the SID Structure has four octets", attribute: endXSID(0x11, 40, 24, 16, 8), want: first},
-		{name: "publishes only the valid End.X SID in an add when an earlier one has a five octet SID Structure", attribute: invalidThenValid, want: second},
+		{name: "omits srv6_endx_sid from an add when an earlier End.X SID has a five octet SID Structure", attribute: invalidThenValid},
 		{name: "omits srv6_endx_sid from a del when the SID Structure has three octets", attribute: endXSID(0x11, 40, 24, 16), isWithdraw: true},
 		{name: "publishes the decoded srv6_endx_sid in a del when the SID Structure has four octets", attribute: endXSID(0x11, 40, 24, 16, 8), isWithdraw: true, want: first},
-		{name: "publishes only the valid End.X SID in a del when an earlier one has a five octet SID Structure", attribute: invalidThenValid, isWithdraw: true, want: second},
+		{name: "omits srv6_endx_sid from a del when an earlier End.X SID has a five octet SID Structure", attribute: invalidThenValid, isWithdraw: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			published := publishLSRoute(t, nlri, tc.attribute, tc.isWithdraw, bmp.LSLinkMsg)
+			// RFC 9552 §5.3.2.7: Link Name TLV, to show the whole attribute is discarded.
+			attribute := append(messageInterASTLV(1098, []byte("eth0")), tc.attribute...)
+			published := publishLSRoute(t, nlri, attribute, tc.isWithdraw, bmp.LSLinkMsg)
 
+			if _, present := published["link_name"]; present != (tc.want != nil) {
+				t.Errorf("link_name present = %t, want %t", present, tc.want != nil)
+			}
 			raw, present := published["srv6_endx_sid"]
 			if tc.want == nil {
 				if present {
