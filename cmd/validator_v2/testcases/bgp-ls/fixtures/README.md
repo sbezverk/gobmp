@@ -63,5 +63,5 @@ Example manual request:
 ```sh
 curl --fail-with-body -sS -X POST http://127.0.0.1:8080/v1/routes \
   -H 'content-type: application/json' \
-  --data-binary @./cmd/validator_v2/testxases/bgp-ls/fixtures/node_isis_attributes.json
+  --data-binary @./cmd/validator_v2/testcases/bgp-ls/fixtures/node_isis_attributes.json
 ```

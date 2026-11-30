@@ -42,10 +42,7 @@
           "prefix_metric": 40,
           "prefix_attribute_flags": {
             "flags": [
-              0,
-              0,
-              0,
-              1
+              19
             ]
           },
           "source_router_identifiers": [
@@ -106,6 +103,13 @@
       },
       "prefix_metric": 40,
       "prefix_attr_tlvs": {
+        "flags": {
+          "n_flag": false,
+          "dn_flag": true,
+          "p_flag": false,
+          "la_flag": true,
+          "nu_flag": true
+        },
         "source_router_identifier": "2001:db8::4",
         "source_ospf_router_id": "10.0.0.4"
       },

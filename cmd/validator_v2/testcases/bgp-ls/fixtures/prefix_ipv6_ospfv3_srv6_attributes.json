@@ -14,7 +14,7 @@
     "attributes": {
       "igp_flags": {"ospf_no_unicast": true, "ospf_local_address": true},
       "prefix_metric": 40,
-      "prefix_attribute_flags": {"flags": [0, 0, 0, 1]},
+      "prefix_attribute_flags": {"flags": [19]},
       "source_router_identifiers": ["2001:db8::4"],
       "source_ospf_router_ids": ["10.0.0.4"],
       "srv6_locator": {"flags": 0, "algorithm": 0, "metric": 40},

@@ -51,7 +51,7 @@
             }
           ],
           "constraints": {
-            "flags": 32768,
+            "flags": 0,
             "multi_topology_id": 4,
             "algorithm": 128,
             "exclude_any_affinity": [
@@ -122,7 +122,19 @@
       "action": "add",
       "domain_id": 0,
       "protocol_id": 9,
-      "local_ipv4_router_id": "192.0.2.1"
+      "local_ipv4_router_id": "192.0.2.1",
+      "descriptor": {
+        "protocol_origin": 3,
+        "endpoint": "192.0.2.9",
+        "policy_color": 100,
+        "originator_as": 65000,
+        "originator_addr": "192.0.2.1",
+        "discriminator": 1101,
+        "flags": {
+          "e_flag": false,
+          "o_flag": false
+        }
+      }
     }
   },
   "expect": {
@@ -160,6 +172,7 @@
           "preference": 200
         },
         "constraints": {
+          "d_flag": false,
           "mtid": 4,
           "algorithm": 128,
           "subtlv": {

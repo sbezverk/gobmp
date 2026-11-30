@@ -70,7 +70,7 @@
             200000000
           ],
           "te_default_metric": 20,
-          "link_protection_type": 1,
+          "link_protection_type": 256,
           "igp_metric": 10,
           "shared_risk_link_groups": [
             101,
@@ -145,10 +145,10 @@
           "application_specific_attributes": [
             {
               "standard_application_mask": [
+                64,
                 0,
                 0,
-                0,
-                1
+                0
               ],
               "user_defined_application_mask": [
                 0,
@@ -302,7 +302,7 @@
       "app_spec_link_attr": [
         {
           "saibm_length": 4,
-          "std_app_id_bit_mask": "AAAAAQ==",
+          "std_app_id_bit_mask": "QAAAAA==",
           "ud_app_id_bit_mask": "AAAAAg==",
           "sub_tlvs": [
             {

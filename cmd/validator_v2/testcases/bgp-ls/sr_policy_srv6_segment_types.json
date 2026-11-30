@@ -58,7 +58,7 @@
             }
           ],
           "constraints": {
-            "flags": 0,
+            "flags": 32768,
             "multi_topology_id": 5,
             "algorithm": 0,
             "exclude_any_affinity": [
@@ -147,7 +147,19 @@
       "action": "add",
       "domain_id": 0,
       "protocol_id": 9,
-      "local_ipv6_router_id": "2001:db8::1"
+      "local_ipv6_router_id": "2001:db8::1",
+      "descriptor": {
+        "protocol_origin": 1,
+        "endpoint": "2001:db8:ffff::9",
+        "policy_color": 200,
+        "originator_as": 65000,
+        "originator_addr": "2001:db8:ffff::1",
+        "discriminator": 2001,
+        "flags": {
+          "e_flag": true,
+          "o_flag": true
+        }
+      }
     }
   },
   "expect": {
@@ -199,6 +211,7 @@
           }
         },
         "constraints": {
+          "d_flag": true,
           "mtid": 5,
           "algorithm": 0,
           "subtlv": {
@@ -237,16 +250,48 @@
             "weight": 200,
             "subtlv": [
               {
-                "segment_type": 2
+                "segment_type": 2,
+                "s_flag": true,
+                "e_flag": true,
+                "v_flag": true,
+                "r_flag": false,
+                "a_flag": false,
+                "sid": {
+                  "srv6_sid": "2001:db8:200::1"
+                }
               },
               {
-                "segment_type": 9
+                "segment_type": 9,
+                "s_flag": true,
+                "e_flag": true,
+                "v_flag": true,
+                "r_flag": false,
+                "a_flag": false,
+                "sid": {
+                  "srv6_sid": "2001:db8:900::9"
+                }
               },
               {
-                "segment_type": 10
+                "segment_type": 10,
+                "s_flag": true,
+                "e_flag": true,
+                "v_flag": true,
+                "r_flag": false,
+                "a_flag": false,
+                "sid": {
+                  "srv6_sid": "2001:db8:100::10"
+                }
               },
               {
-                "segment_type": 11
+                "segment_type": 11,
+                "s_flag": true,
+                "e_flag": true,
+                "v_flag": true,
+                "r_flag": false,
+                "a_flag": false,
+                "sid": {
+                  "srv6_sid": "2001:db8:100::11"
+                }
               }
             ]
           }

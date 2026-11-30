@@ -27,7 +27,7 @@
       "maximum_reservable_bandwidth": 900000000,
       "unreserved_bandwidth": [900000000, 800000000, 700000000, 600000000, 500000000, 400000000, 300000000, 200000000],
       "te_default_metric": 20,
-      "link_protection_type": 1,
+      "link_protection_type": 256,
       "igp_metric": 10,
       "shared_risk_link_groups": [101, 202],
       "opaque_attributes": ["01020304"],
@@ -53,7 +53,7 @@
       "unidirectional_utilized_bandwidth": 250000000,
       "graceful_link_shutdown": true,
       "application_specific_attributes": [
-        {"standard_application_mask": [0, 0, 0, 1], "user_defined_application_mask": [0, 0, 0, 2], "attributes": [{"type": 1088, "value_hex": "00000064"}]}
+        {"standard_application_mask": [64, 0, 0, 0], "user_defined_application_mask": [0, 0, 0, 2], "attributes": [{"type": 1088, "value_hex": "00000064"}]}
       ],
       "rtm_capability": 3,
       "l2_bundle_member_attributes": [{"member_link_local_id": 77, "sub_tlvs": [{"type": 1095, "value_hex": "00000a"}]}],
