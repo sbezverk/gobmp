@@ -310,6 +310,8 @@ func TestUnmarshalBGPLSNLRIRejectsMalformedSRv6TLV(t *testing.T) {
 		{name: "leaves a short IS-IS LAN End.X SID to the per-TLV skip", attr: tlv(1107, []byte{0})},
 		{name: "rejects a truncated Endpoint Behavior", attr: tlv(1250, []byte{0}), wantErr: "malformed SRv6 TLV 1250"},
 		{name: "rejects a truncated BGP Peer Node SID", attr: tlv(1251, []byte{0}), wantErr: "malformed SRv6 TLV 1251"},
+		{name: "rejects a truncated SRv6 Capabilities TLV", attr: tlv(1038, []byte{0}), wantErr: "malformed SRv6 TLV 1038"},
+		{name: "rejects a truncated SRv6 Locator", attr: tlv(1162, []byte{0}), wantErr: "malformed SRv6 TLV 1162"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -81,6 +81,35 @@ func TestUnmarshalLANEndXSIDTLV(t *testing.T) {
 	}
 }
 
+func TestValidateLANEndXSIDSubTLVs(t *testing.T) {
+	// Sub-TLVs start at octet 28 for IS-IS (6-octet neighbor ID) and 26 for OSPFv3 (4 octets).
+	sidStructure := []byte{0x04, 0xe4, 0, 4, 32, 16, 64, 16}
+	tests := []struct {
+		name    string
+		typ     uint16
+		value   []byte
+		errPart string
+	}{
+		{name: "IS-IS with a valid SID Structure", typ: ISISLANEndXSIDType, value: append(make([]byte, 28), sidStructure...)},
+		{name: "OSPFv3 with a valid SID Structure", typ: OSPFv3LANEndXSIDType, value: append(make([]byte, 26), sidStructure...)},
+		{name: "no sub-TLVs", typ: ISISLANEndXSIDType, value: make([]byte, 28)},
+		{name: "too short for the fixed fields", typ: ISISLANEndXSIDType, value: []byte{0}},
+		{name: "IS-IS with a truncated sub-TLV value", typ: ISISLANEndXSIDType, value: append(make([]byte, 28), 0x04, 0xe4, 0, 4, 32), errPart: "1252: need 4 bytes, have 1"},
+		{name: "OSPFv3 with a truncated sub-TLV value", typ: OSPFv3LANEndXSIDType, value: append(make([]byte, 26), 0x04, 0xe4, 0, 4, 32), errPart: "1252: need 4 bytes, have 1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateLANEndXSIDSubTLVs(tt.value, tt.typ)
+			if tt.errPart == "" && err != nil {
+				t.Fatalf("ValidateLANEndXSIDSubTLVs() error = %v, want nil", err)
+			}
+			if tt.errPart != "" && (err == nil || !strings.Contains(err.Error(), tt.errPart)) {
+				t.Fatalf("ValidateLANEndXSIDSubTLVs() error = %v, want it to contain %q", err, tt.errPart)
+			}
+		})
+	}
+}
+
 func TestLANEndXSIDUnmarshalJSONErrors(t *testing.T) {
 	for _, tt := range []struct{ name, input string }{
 		{name: "neighbor ID type", input: `{"neighbor_id":192}`},
