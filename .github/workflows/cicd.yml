@@ -313,25 +313,27 @@ jobs:
           set -o pipefail
           mkdir -p /tmp/logs/validator-v2-ceos
           runSuite() {
-            local name="$1" runner="$2" caseDir="$3" apiSrv="$4"
+            local name="$1" runner="$2" caseDir="$3" apiSrv="$4" expected="$5"
             local log="/tmp/logs/validator-v2-ceos/testcases-${name}.log"
+            local summary="Validator test case summary: total=${expected} passed=${expected} failed=0"
             VALIDATOR_BIN="$PWD/bin/validator_v2" \
             TESTCASE_DIR="$PWD/${caseDir}" \
             API_SRV="${apiSrv}" \
             KAFKA_SRV=127.0.0.1:9092 \
             "${runner}" 2>&1 | tee "${log}"
-            # The runners exit 0 when they find no test case.
-            if ! grep -q "Validator test case summary: total=[1-9]" "${log}"; then
-              echo "no validator v2 test case ran in suite ${name}" >&2
+            # The runners exit 0 when test cases are missing.
+            if ! grep -qxF "${summary}" "${log}"; then
+              echo "suite ${name}: expected ${expected} test cases, all passed" >&2
               return 1
             fi
           }
           runner=./cmd/validator_v2/testcases/testcases_runner.sh
           cases=cmd/validator_v2/testcases/ceos
-          runSuite ebgp "${runner}" "${cases}" http://127.0.0.1:8080
-          runSuite ibgp "${runner}" "${cases}/ibgp" http://127.0.0.1:8081
+          # The last argument is the expected case count; update it when adding or removing cases.
+          runSuite ebgp "${runner}" "${cases}" http://127.0.0.1:8080 32
+          runSuite ibgp "${runner}" "${cases}/ibgp" http://127.0.0.1:8081 6
           # The event cases expect the routes the eBGP suite leaves on the router.
-          runSuite events "./${cases}/events_runner.sh" "${cases}/events" http://127.0.0.1:8080
+          runSuite events "./${cases}/events_runner.sh" "${cases}/events" http://127.0.0.1:8080 16
       - name: Collect validator v2 cEOS integration logs
         if: always()
         run: |
