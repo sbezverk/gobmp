@@ -20,8 +20,9 @@ func TestRFC8955_BitmaskOperator(t *testing.T) {
 		{"tcp_syn_match", []byte{9, 0x81, 0x02}, false, true, false, 0x02},
 		// Fragment: not IsF (EOL, not).
 		{"frag_not_isf", []byte{12, 0x82, 0x02}, true, false, false, 0x02},
-		// Fragment: not-match DF (EOL, AND, not, match).
-		{"frag_not_match_df", []byte{12, 0xC3, 0x01}, true, true, true, 0x01},
+		// Fragment: not-match DF (EOL, not, match). RFC 8955 Section 4.2.1.1
+		// requires the AND bit of the first operator to be unset.
+		{"frag_not_match_df", []byte{12, 0x83, 0x01}, true, true, false, 0x01},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -163,5 +164,249 @@ func TestGenericSpec_ReadsHistoricalBitmaskKeys(t *testing.T) {
 				t.Errorf("got %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestOperator_JSONKeepsFieldsItDoesNotSet(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  Operator
+	}{
+		{"keeps omitted fields on a partial object", `{"EQBit":false}`, Operator{Length: 2, EOLBit: true}},
+		{"keeps every field on null", `null`, Operator{Length: 2, EOLBit: true, EQBit: true}},
+		{"keeps every field on an empty object", `{}`, Operator{Length: 2, EOLBit: true, EQBit: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Operator{Length: 2, EOLBit: true, EQBit: true}
+
+			if err := json.Unmarshal([]byte(tt.input), &got); err != nil {
+				t.Fatal(err)
+			}
+
+			if got != tt.want {
+				t.Errorf("Unmarshal(%s) = %+v, want %+v", tt.input, got, tt.want)
+			}
+		})
+	}
+
+	t.Run("keeps every field when a value has the wrong type", func(t *testing.T) {
+		want := Operator{Length: 2, EOLBit: true, EQBit: true}
+		got := want
+
+		err := json.Unmarshal([]byte(`{"EQBit":"bad"}`), &got)
+
+		if err == nil {
+			t.Error("Unmarshal error = nil, want an error")
+		}
+		if got != want {
+			t.Errorf("Unmarshal changed the receiver to %+v, want %+v", got, want)
+		}
+	})
+}
+
+// Decoding into a populated GenericSpec merges into its pairs, so a partial
+// operator keeps the fields the JSON omits.
+func TestGenericSpec_JSONMergesIntoExistingPairs(t *testing.T) {
+	t.Run("type 3 keeps omitted operator fields", func(t *testing.T) {
+		g := GenericSpec{SpecType: 3, OpVal: []*OpVal{{Op: &Operator{Length: 2, EOLBit: true, EQBit: true}, Val: []byte{1, 2}}}}
+
+		input := `{"type":3,"op_val_pairs":[{"operator":{"EQBit":false}}]}`
+		if err := json.Unmarshal([]byte(input), &g); err != nil {
+			t.Fatal(err)
+		}
+
+		want := Operator{Length: 2, EOLBit: true}
+		if got := *g.OpVal[0].Op; got != want {
+			t.Errorf("Unmarshal(%s) operator = %+v, want %+v", input, got, want)
+		}
+	})
+
+	tests := []struct {
+		name    string
+		input   string
+		wantNil bool
+	}{
+		{"keeps the pairs when op_val_pairs is omitted", `{"type":3}`, false},
+		{"clears the pairs when op_val_pairs is null", `{"type":3,"op_val_pairs":null}`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := GenericSpec{SpecType: 3, OpVal: []*OpVal{{Op: &Operator{Length: 1}}}}
+
+			if err := json.Unmarshal([]byte(tt.input), &g); err != nil {
+				t.Fatal(err)
+			}
+
+			if (g.OpVal == nil) != tt.wantNil {
+				t.Errorf("Unmarshal(%s) OpVal = %v, want nil: %t", tt.input, g.OpVal, tt.wantNil)
+			}
+		})
+	}
+}
+
+// wireGenericSpec decodes a component from wire bytes, the way a BMP message
+// builds one.
+func wireGenericSpec(t *testing.T, wire []byte) *GenericSpec {
+	t.Helper()
+	spec, _, err := makeGenericSpec(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return spec.(*GenericSpec)
+}
+
+// On a reused type 9 or 12 operator, a false equal, EQBit, greater_than or
+// GTBit clears a bit that an earlier decode set, unless another key sets it
+// true. Omitted and null keys keep the bit, a field that fails to decode keeps
+// its value, and a lone match or not false keeps the bit (accepted limit).
+func TestGenericSpec_JSONReusedBitmaskOperator(t *testing.T) {
+	tcpSyn := []byte{9, 0x81, 0x02}       // match, end of list
+	notFragment := []byte{12, 0x82, 0x02} // not, end of list
+	tests := []struct {
+		name  string
+		wire  []byte
+		input string
+		want  Operator
+	}{
+		{"clears Match on EQBit false", tcpSyn, `{"type":9,"op_val_pairs":[{"operator":{"EQBit":false}}]}`, Operator{EOLBit: true, Length: 1}},
+		{"clears Match on equal false", tcpSyn, `{"type":9,"op_val_pairs":[{"operator":{"equal":false}}]}`, Operator{EOLBit: true, Length: 1}},
+		{"clears Not on greater_than false", notFragment, `{"type":12,"op_val_pairs":[{"operator":{"greater_than":false}}]}`, Operator{EOLBit: true, Length: 1}},
+		{"keeps Match when another key form sets it true", tcpSyn, `{"type":9,"op_val_pairs":[{"operator":{"equal":true,"match":false}}]}`, Operator{EOLBit: true, Length: 1, MatchBit: true}},
+		{"keeps Match when the key is omitted", tcpSyn, `{"type":9,"op_val_pairs":[{"operator":{"and_bit":true}}]}`, Operator{EOLBit: true, ANDBit: true, Length: 1, MatchBit: true}},
+		{"keeps Match when the key is null", tcpSyn, `{"type":9,"op_val_pairs":[{"operator":{"equal":null}}]}`, Operator{EOLBit: true, Length: 1, MatchBit: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := wireGenericSpec(t, tt.wire)
+
+			if err := json.Unmarshal([]byte(tt.input), g); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := *g.OpVal[0].Op; got != tt.want {
+				t.Errorf("Unmarshal(%s) operator = %+v, want %+v", tt.input, got, tt.want)
+			}
+		})
+	}
+
+	t.Run("keeps the operator when the decode fails", func(t *testing.T) {
+		g := wireGenericSpec(t, tcpSyn)
+
+		err := json.Unmarshal([]byte(`{"type":9,"op_val_pairs":[{"operator":{"EQBit":"bad"}}]}`), g)
+
+		if err == nil {
+			t.Error("Unmarshal error = nil, want an error")
+		}
+		if got, want := *g.OpVal[0].Op, (Operator{EOLBit: true, Length: 1, MatchBit: true}); got != want {
+			t.Errorf("operator = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("clears the bit on equal true then equal false", func(t *testing.T) {
+		var g GenericSpec
+		for _, input := range []string{
+			`{"type":9,"op_val_pairs":[{"operator":{"equal":true}}]}`,
+			`{"type":9,"op_val_pairs":[{"operator":{"equal":false}}]}`,
+		} {
+			if err := json.Unmarshal([]byte(input), &g); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if got := *g.OpVal[0].Op; got != (Operator{}) {
+			t.Errorf("operator = %+v, want no bits set", got)
+		}
+	})
+
+	t.Run("leaves only Match on greater_than true then GTBit false with EQBit true", func(t *testing.T) {
+		var g GenericSpec
+		for _, input := range []string{
+			`{"type":9,"op_val_pairs":[{"operator":{"greater_than":true}}]}`,
+			`{"type":9,"op_val_pairs":[{"operator":{"GTBit":false,"EQBit":true}}]}`,
+		} {
+			if err := json.Unmarshal([]byte(input), &g); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if got, want := *g.OpVal[0].Op, (Operator{MatchBit: true}); got != want {
+			t.Errorf("operator = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("publishes equal and no match key when type 9 is reused as type 3", func(t *testing.T) {
+		g := wireGenericSpec(t, tcpSyn)
+
+		if err := json.Unmarshal([]byte(`{"type":3,"op_val_pairs":[{"operator":{"value_length":1}}]}`), g); err != nil {
+			t.Fatal(err)
+		}
+
+		b, err := json.Marshal(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `{"type":3,"op_val_pairs":[{"operator":{"end_of_list_bit":true,"value_length":1,"equal":true},"value":"Ag=="}]}`
+		if string(b) != want {
+			t.Errorf("Marshal = %s, want %s", b, want)
+		}
+	})
+}
+
+// A bad type value is reported, but the pairs are still decoded.
+func TestGenericSpec_JSONDecodesPairsWhenTypeIsInvalid(t *testing.T) {
+	for _, badType := range []string{`"bad"`, `300`} {
+		t.Run("type "+badType, func(t *testing.T) {
+			g := wireGenericSpec(t, []byte{9, 0x81, 0x02})
+
+			err := json.Unmarshal([]byte(`{"type":`+badType+`,"op_val_pairs":[{"operator":{},"value":"AQ=="},{"operator":{}}]}`), g)
+
+			if err == nil {
+				t.Error("Unmarshal error = nil, want an error")
+			}
+			if len(g.OpVal) != 2 || g.OpVal[0].Val[0] != 0x01 {
+				t.Errorf("OpVal = %+v, want 2 pairs with first value 0x01", g.OpVal)
+			}
+		})
+	}
+}
+
+func TestGenericSpec_JSONReportsWrongTypedNumericValue(t *testing.T) {
+	var g GenericSpec
+
+	err := json.Unmarshal([]byte(`{"type":3,"op_val_pairs":[{"operator":{"EQBit":"bad"}}]}`), &g)
+
+	if err == nil {
+		t.Error("Unmarshal error = nil, want an error")
+	}
+}
+
+func TestGenericSpec_JSONKeepsTypeWhenOmitted(t *testing.T) {
+	for _, specType := range []uint8{3, 9} {
+		t.Run(fmt.Sprintf("type %d", specType), func(t *testing.T) {
+			g := GenericSpec{SpecType: specType, OpVal: []*OpVal{{Op: &Operator{Length: 1}}}}
+
+			if err := json.Unmarshal([]byte(`{"op_val_pairs":[{"operator":{"Length":1}}]}`), &g); err != nil {
+				t.Fatal(err)
+			}
+
+			if g.SpecType != specType {
+				t.Errorf("SpecType = %d, want %d", g.SpecType, specType)
+			}
+		})
+	}
+}
+
+// A type 9 receiver decoding JSON without type still reads the bitmask keys.
+func TestGenericSpec_JSONReadsBitmaskKeysWhenTypeIsOmitted(t *testing.T) {
+	g := GenericSpec{SpecType: 9, OpVal: []*OpVal{{Op: &Operator{Length: 1}}}}
+
+	if err := json.Unmarshal([]byte(`{"op_val_pairs":[{"operator":{"match":true}}]}`), &g); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := *g.OpVal[0].Op, (Operator{Length: 1, MatchBit: true}); got != want {
+		t.Errorf("operator = %+v, want %+v", got, want)
 	}
 }

@@ -429,10 +429,10 @@ func (o *Operator) MarshalJSON() ([]byte, error) {
 // Go field names that json.Marshal writes for an Operator value ("EQBit").
 type operatorFields Operator
 
-// UnmarshalJSON creates a new instance of Flowspec Operator. It reads both the
-// published keys ("equal") and the Go field names ("EQBit").
+// UnmarshalJSON merges the JSON into the Flowspec Operator, so fields the JSON
+// omits keep their values. It reads both the published keys ("equal") and the
+// Go field names ("EQBit").
 func (o *Operator) UnmarshalJSON(b []byte) error {
-	*o = Operator{}
 	return json.Unmarshal(b, &struct {
 		*operatorJSON
 		*operatorFields
@@ -661,8 +661,21 @@ func makeGenericSpec(b []byte) (Spec, int, error) {
 	return s, p, nil
 }
 
-// UnmarshalJSON unmarshals a slice of bytes into a new FlowSPec GenericSpec
+// UnmarshalJSON merges the JSON into the FlowSPec GenericSpec, so fields the
+// JSON omits keep their values.
+// On a reused type 9 or 12 operator, a lone "match":false or "not":false keeps
+// a bit that is already set.
 func (t *GenericSpec) UnmarshalJSON(b []byte) error {
+	// Existing bitmask operators move to the published fields first, so the
+	// decode below and the final normalization see one form of each bit.
+	if isBitmaskSpec(t.SpecType) {
+		for _, ov := range t.OpVal {
+			if ov != nil && ov.Op != nil {
+				ov.Op.moveBitmaskToPublished()
+			}
+		}
+	}
+	defer t.NormalizeBitmaskOperators()
 	// Use type alias to avoid infinite recursion
 	type Alias GenericSpec
 	aux := &struct {
@@ -670,11 +683,14 @@ func (t *GenericSpec) UnmarshalJSON(b []byte) error {
 	}{
 		Alias: (*Alias)(t),
 	}
-	if err := json.Unmarshal(b, &aux); err != nil {
-		return err
-	}
-	t.NormalizeBitmaskOperators()
-	return nil
+	return json.Unmarshal(b, &aux)
+}
+
+// moveBitmaskToPublished moves the NOT and Match bits of a bitmask operator to
+// the greater_than and equal fields that GenericSpec publishes.
+func (o *Operator) moveBitmaskToPublished() {
+	o.GTBit, o.EQBit = o.GTBit || o.NotBit, o.EQBit || o.MatchBit
+	o.NotBit, o.MatchBit = false, false
 }
 
 // MarshalJSON returns a binary representation of FlowSPec GenericSpec. TCP
@@ -704,8 +720,7 @@ func publishedBitmaskOpVal(src []*OpVal) []*OpVal {
 			continue
 		}
 		op := *ov.Op
-		op.GTBit, op.EQBit = op.GTBit || op.NotBit, op.EQBit || op.MatchBit
-		op.NotBit, op.MatchBit = false, false
+		op.moveBitmaskToPublished()
 		out[i] = &OpVal{Op: &op, Val: ov.Val}
 	}
 	return out
