@@ -59,6 +59,17 @@ func (rm *RouteMirror) Errored() bool {
 	return false
 }
 
+// BGPMessage returns the value of the BGP Message TLV as received, and false
+// when the message has none.
+func (rm *RouteMirror) BGPMessage() ([]byte, bool) {
+	for _, tlv := range rm.TLVs {
+		if tlv.Type == RouteMirrorBGPMsgTLV {
+			return tlv.Value, true
+		}
+	}
+	return nil, false
+}
+
 func (rm *RouteMirror) GetBGPUpdate() (*bgp.Update, error) {
 	if rm.update != nil {
 		return rm.update, nil
@@ -127,26 +138,32 @@ func unmarshalRouteMirror(b []byte, isAS4 *bool) (*RouteMirror, error) {
 			return nil, fmt.Errorf("BGP Message TLV must be last in Route Mirror message")
 		}
 	}
-	tryAS4 := true
-	for _, tlv := range rm.TLVs {
-		if tlv.Type == RouteMirrorBGPMsgTLV {
-			u, err := getBGPUpdateFromBMPMessage(tlv.Value, &tryAS4)
-			if err != nil && !errors.Is(err, ErrNotAnUpdate) {
-				// Attempt to retry with AS4 hint set to false if the first attempt fails
-				tryAS4 = false
-				u, err = getBGPUpdateFromBMPMessage(tlv.Value, &tryAS4)
-				if err != nil {
-					return nil, err
-				}
-			} else if err != nil {
-				return nil, err
-			}
+	if value, ok := rm.BGPMessage(); ok {
+		u, err := decodeMirroredUpdate(value)
+		switch {
+		case err == nil:
 			rm.update = u
-			break
+		case rm.Errored():
+			// The router found an errored PDU unusable, so it may not decode here
+			// either. Keep the message so the raw bytes can still be reported.
+			glog.V(5).Infof("errored route mirror message has no decoded update: %+v", err)
+		default:
+			return nil, err
 		}
 	}
 
 	return rm, nil
+}
+
+func decodeMirroredUpdate(value []byte) (*bgp.Update, error) {
+	tryAS4 := true
+	u, err := getBGPUpdateFromBMPMessage(value, &tryAS4)
+	if err != nil && !errors.Is(err, ErrNotAnUpdate) {
+		// Attempt to retry with AS4 hint set to false if the first attempt fails
+		tryAS4 = false
+		return getBGPUpdateFromBMPMessage(value, &tryAS4)
+	}
+	return u, err
 }
 
 func getBGPUpdateFromBMPMessage(b []byte, as4hint *bool) (*bgp.Update, error) {
