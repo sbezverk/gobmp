@@ -39,6 +39,7 @@ const (
 	mupMessageV6Topic      = "gobmp.parsed.mup_v6"
 	endOfRIBMessageTopic   = "gobmp.parsed.end_of_rib"
 	statsMessageTopic      = "gobmp.parsed.statistics"
+	routeMirrorErrorTopic  = "gobmp.parsed.route_mirror_error"
 	rawMessageTopic        = "gobmp.raw"
 	parsedWildcardSubject  = "gobmp.parsed.*"
 )
@@ -228,6 +229,8 @@ func topicForMessage(t int) (string, bool) {
 		return endOfRIBMessageTopic, true
 	case bmp.StatsReportMsg:
 		return statsMessageTopic, true
+	case bmp.RouteMirrorErrorMsg:
+		return routeMirrorErrorTopic, true
 	case bmp.BMPRawMsg:
 		return rawMessageTopic, true
 	}

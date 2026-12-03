@@ -1,10 +1,12 @@
 package message
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/sbezverk/gobmp/pkg/base"
@@ -117,7 +119,48 @@ func routeMirrorWire(pdu []byte, info ...uint16) []byte {
 	return wire
 }
 
-func TestRouteMirrorErroredPDUTreatAsWithdraw(t *testing.T) {
+// routePublications splits what a producer published into route events,
+// route mirror diagnostics and every other message type except Peer Up/Down.
+type routePublications struct {
+	routes      []UnicastPrefix
+	diagnostics []RouteMirrorError
+	otherTypes  []int
+}
+
+func collectPublications(t *testing.T, msgs []recordedMsg) routePublications {
+	t.Helper()
+	var got routePublications
+	for _, m := range msgs {
+		switch m.msgType {
+		case bmp.PeerStateChangeMsg:
+		case bmp.UnicastPrefixMsg, bmp.UnicastPrefixV4Msg, bmp.UnicastPrefixV6Msg:
+			var route UnicastPrefix
+			if err := json.Unmarshal(m.payload, &route); err != nil {
+				t.Fatalf("unmarshal published route: %v", err)
+			}
+			got.routes = append(got.routes, route)
+		case bmp.RouteMirrorErrorMsg:
+			var diagnostic RouteMirrorError
+			if err := json.Unmarshal(m.payload, &diagnostic); err != nil {
+				t.Fatalf("unmarshal published route mirror error: %v", err)
+			}
+			got.diagnostics = append(got.diagnostics, diagnostic)
+		default:
+			got.otherTypes = append(got.otherTypes, m.msgType)
+		}
+	}
+	return got
+}
+
+func routeActions(routes []UnicastPrefix) []string {
+	var actions []string
+	for _, route := range routes {
+		actions = append(actions, route.Action)
+	}
+	return actions
+}
+
+func TestRouteMirrorErroredPDUPublishesOnlyDiagnostic(t *testing.T) {
 	base := []byte{
 		0x40, 0x01, 0x01, 0x00, // ORIGIN IGP
 		0x40, 0x02, 0x06, 0x02, 0x01, 0x00, 0x00, 0xfd, 0xe8, // AS_PATH 65000
@@ -132,43 +175,215 @@ func TestRouteMirrorErroredPDUTreatAsWithdraw(t *testing.T) {
 	v4Withdrawn := []byte{24, 203, 0, 113} // 203.0.113.0/24
 
 	tests := []struct {
-		name string
-		wire []byte
-		want []string // action per published message
+		name           string
+		pdu            []byte // nil means no BGP Message TLV
+		info           []uint16
+		wantActions    []string // action per published route
+		wantDiagnostic bool
 	}{
-		{"errored IPv4 NLRI", routeMirrorWire(routeMirrorUpdatePDU(nil, v4Attrs, v4NLRI), 0), []string{"del"}},
-		{"errored IPv6 MP_REACH", routeMirrorWire(routeMirrorUpdatePDU(nil, v6Attrs, nil), 0), []string{"del"}},
-		{"errored IPv4 withdrawn and NLRI", routeMirrorWire(routeMirrorUpdatePDU(v4Withdrawn, v4Attrs, v4NLRI), 0), []string{"del", "del"}},
-		{"errored empty UPDATE is not End-of-RIB", routeMirrorWire(routeMirrorUpdatePDU(nil, nil, nil), 0), nil},
-		{"BGP message only IPv4", routeMirrorWire(routeMirrorUpdatePDU(nil, v4Attrs, v4NLRI)), []string{"add"}},
-		{"BGP message only IPv6", routeMirrorWire(routeMirrorUpdatePDU(nil, v6Attrs, nil)), []string{"add"}},
-		{"messages lost without BGP message", routeMirrorWire(nil, 1), nil},
-		{"errored without BGP message", routeMirrorWire(nil, 0), nil},
+		{"errored IPv4 NLRI", routeMirrorUpdatePDU(nil, v4Attrs, v4NLRI), []uint16{0}, nil, true},
+		{"errored IPv6 MP_REACH", routeMirrorUpdatePDU(nil, v6Attrs, nil), []uint16{0}, nil, true},
+		{"errored IPv4 withdrawn and NLRI", routeMirrorUpdatePDU(v4Withdrawn, v4Attrs, v4NLRI), []uint16{0}, nil, true},
+		{"errored End-of-RIB shaped UPDATE", routeMirrorUpdatePDU(nil, nil, nil), []uint16{0}, nil, true},
+		{"BGP message only IPv4", routeMirrorUpdatePDU(nil, v4Attrs, v4NLRI), nil, []string{"add"}, false},
+		{"BGP message only IPv6", routeMirrorUpdatePDU(nil, v6Attrs, nil), nil, []string{"add"}, false},
+		{"messages lost with BGP message", routeMirrorUpdatePDU(nil, v4Attrs, v4NLRI), []uint16{1}, []string{"add"}, false},
+		{"messages lost without BGP message", nil, []uint16{1}, nil, false},
+		{"errored without BGP message", nil, []uint16{0}, nil, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rm, err := bmp.UnmarshalBMPRouteMirrorMessage(tt.wire)
+			rm, err := bmp.UnmarshalBMPRouteMirrorMessage(routeMirrorWire(tt.pdu, tt.info...))
 			if err != nil {
 				t.Fatalf("UnmarshalBMPRouteMirrorMessage() error = %v", err)
 			}
 			publisher := &recordingPublisher{}
 			p := NewProducer(publisher, false).(*producer)
+
 			p.produceRouteMessage(bmp.Message{PeerHeader: makePeerHeader(t, bmp.PeerType0, 0), Payload: rm})
-			var got []string
-			for _, m := range publisher.msgs {
-				var up UnicastPrefix
-				if err := json.Unmarshal(m.payload, &up); err != nil {
-					t.Fatalf("unmarshal published message: %v", err)
-				}
-				got = append(got, up.Action)
+
+			got := collectPublications(t, publisher.msgs)
+			if !reflect.DeepEqual(routeActions(got.routes), tt.wantActions) {
+				t.Errorf("route actions = %v, want %v", routeActions(got.routes), tt.wantActions)
 			}
-			if len(got) != len(tt.want) {
-				t.Fatalf("actions = %v, want %v", got, tt.want)
+			if len(got.otherTypes) != 0 {
+				t.Errorf("other message types = %v, want none", got.otherTypes)
 			}
-			for i := range got {
-				if got[i] != tt.want[i] {
-					t.Fatalf("actions = %v, want %v", got, tt.want)
+			if !tt.wantDiagnostic {
+				if len(got.diagnostics) != 0 {
+					t.Fatalf("diagnostics = %d, want none", len(got.diagnostics))
 				}
+				return
+			}
+			if len(got.diagnostics) != 1 {
+				t.Fatalf("diagnostics = %d, want 1", len(got.diagnostics))
+			}
+			if d := got.diagnostics[0]; d.InfoCode != 0 || !bytes.Equal(d.BGPMessage, tt.pdu) || d.Update == nil {
+				t.Errorf("diagnostic = info_code %d, bgp_message %x, update %v; want 0, %x and a decoded update", d.InfoCode, d.BGPMessage, d.Update, tt.pdu)
+			}
+		})
+	}
+}
+
+// stampedFrame sets a peer distinguisher (65000:1), a peer address and a
+// timestamp in the Per-Peer Header of a frame made by bmpFrame, so that the
+// same peer can be recognized across messages.
+func stampedFrame(frame []byte) []byte {
+	perPeer := frame[bmp.CommonHeaderLength:]
+	copy(perPeer[2:10], []byte{0, 0, 0xfd, 0xe8, 0, 0, 0, 1})
+	copy(perPeer[22:26], []byte{192, 0, 2, 10}) // last four bytes of the peer address
+	binary.BigEndian.PutUint32(perPeer[34:38], 1700000000)
+	binary.BigEndian.PutUint32(perPeer[38:42], 123456)
+	return frame
+}
+
+// TestRouteMirrorErroredPDULinksToRouteMonitoringWithdrawal replays a Peer Up,
+// an announcement, an errored mirror of the same prefix and the withdrawal the
+// router sent for it, from an RD Instance peer. The mirror may arrive before or
+// after the withdrawal.
+func TestRouteMirrorErroredPDULinksToRouteMonitoringWithdrawal(t *testing.T) {
+	attrs := []byte{
+		0x40, 0x01, 0x01, 0x00, // ORIGIN IGP
+		0x40, 0x02, 0x06, 0x02, 0x01, 0x00, 0x00, 0xfd, 0xe8, // AS_PATH 65000
+		0x40, 0x03, 0x04, 192, 0, 2, 1, // NEXT_HOP
+	}
+	v4NLRI := []byte{24, 198, 51, 100} // 198.51.100.0/24
+	announce := routeMirrorUpdatePDU(nil, attrs, v4NLRI)
+	withdraw := routeMirrorUpdatePDU(v4NLRI, nil, nil)
+	monitorAnnounce := stampedFrame(bmpFrame(byte(bmp.RouteMonitorMsg), bmp.PeerType1, 0, announce))
+	monitorWithdraw := stampedFrame(bmpFrame(byte(bmp.RouteMonitorMsg), bmp.PeerType1, 0, withdraw))
+	erroredMirror := stampedFrame(bmpFrame(byte(bmp.RouteMirrorMsg), bmp.PeerType1, 0, routeMirrorWire(announce, 0)))
+
+	tests := []struct {
+		name   string
+		frames [][]byte
+	}{
+		{"mirror arrives before the withdrawal", [][]byte{monitorAnnounce, erroredMirror, monitorWithdraw}},
+		{"mirror arrives after the withdrawal", [][]byte{monitorAnnounce, monitorWithdraw, erroredMirror}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := &recordingPublisher{}
+			p := NewProducer(rec, false).(*producer)
+			msgs := parseFrames(t, tt.frames...)
+			peerUp := bmp.Message{PeerHeader: msgs[0].PeerHeader, Payload: buildPeerUpMessage(t, "192.0.2.1")}
+
+			p.producingWorker(peerUp)
+			for _, msg := range msgs {
+				p.producingWorker(msg)
+			}
+
+			got := collectPublications(t, rec.msgs)
+			if want := []string{"add", "del"}; !reflect.DeepEqual(routeActions(got.routes), want) {
+				t.Fatalf("route actions = %v, want %v", routeActions(got.routes), want)
+			}
+			if len(got.diagnostics) != 1 {
+				t.Fatalf("diagnostics = %d, want 1", len(got.diagnostics))
+			}
+			d, withdrawal := got.diagnostics[0], got.routes[1]
+			if d.InfoCode != 0 || !bytes.Equal(d.BGPMessage, announce) {
+				t.Errorf("diagnostic = info_code %d, bgp_message %x; want 0 and %x", d.InfoCode, d.BGPMessage, announce)
+			}
+			if withdrawal.Timestamp == "" {
+				t.Fatal("withdrawal has no timestamp, want the per-peer header timestamp")
+			}
+			gotID := [6]string{d.PeerHash, d.PeerIP, d.RemoteBGPID, d.Timestamp, d.RouterHash, d.RouterIP}
+			wantID := [6]string{withdrawal.PeerHash, withdrawal.PeerIP, withdrawal.RemoteBGPID, withdrawal.Timestamp, withdrawal.RouterHash, withdrawal.RouterIP}
+			if gotID != wantID || d.PeerASN != withdrawal.PeerASN || d.PeerType != withdrawal.PeerType {
+				t.Errorf("diagnostic peer identity = %v, want the withdrawal's %v", gotID, wantID)
+			}
+			if d.RouterHash == "" || d.RouterIP != "192.0.2.1" {
+				t.Errorf("diagnostic router = %q %q, want a hash and 192.0.2.1", d.RouterHash, d.RouterIP)
+			}
+			if d.PeerRD != "65000:1" || d.PeerType != uint8(bmp.PeerType1) {
+				t.Errorf("diagnostic peer_rd = %q, peer_type = %d; want 65000:1 and %d", d.PeerRD, d.PeerType, bmp.PeerType1)
+			}
+			for _, m := range rec.msgs {
+				if m.msgType == bmp.RouteMirrorErrorMsg && string(m.hash) != d.RouterHash {
+					t.Errorf("publish key = %q, want router_hash %q", m.hash, d.RouterHash)
+				}
+			}
+		})
+	}
+}
+
+func TestRouteMirrorErroredPDUDiagnosticJSONKeys(t *testing.T) {
+	pdu := routeMirrorUpdatePDU(nil, nil, nil)
+	rec := &recordingPublisher{}
+	p := NewProducer(rec, false).(*producer)
+	close(p.speakerReady)
+
+	p.producingWorker(parseFrames(t, stampedFrame(bmpFrame(byte(bmp.RouteMirrorMsg), bmp.PeerType0, 0, routeMirrorWire(pdu, 0))))[0])
+
+	if len(rec.msgs) != 1 || rec.msgs[0].msgType != bmp.RouteMirrorErrorMsg {
+		t.Fatalf("published %+v, want one route mirror error message", rec.msgs)
+	}
+	got := diagnosticKeys(t, rec.msgs[0].payload)
+	wantKeys := []string{
+		"bgp_message", "info_code", "peer_asn", "peer_hash", "peer_ip", "peer_rd", "peer_type",
+		"remote_bgp_id", "router_hash", "router_ip", "timestamp", "update",
+	}
+	if gotKeys := sortedKeys(got); !slices.Equal(gotKeys, wantKeys) {
+		t.Errorf("diagnostic keys = %v, want %v", gotKeys, wantKeys)
+	}
+	if string(got["info_code"]) != "0" || string(got["timestamp"]) != `"2023-11-14T22:13:20.123456Z"` {
+		t.Errorf("info_code = %s, timestamp = %s; want 0 and \"2023-11-14T22:13:20.123456Z\"", got["info_code"], got["timestamp"])
+	}
+}
+
+func diagnosticKeys(t *testing.T, payload []byte) map[string]json.RawMessage {
+	t.Helper()
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &keys); err != nil {
+		t.Fatalf("unmarshal diagnostic: %v", err)
+	}
+	return keys
+}
+
+func sortedKeys(m map[string]json.RawMessage) []string {
+	var keys []string
+	for key := range m {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// An errored PDU that gobmp cannot decode, or that is not an UPDATE, still
+// produces a diagnostic with the original bytes and no update.
+func TestRouteMirrorErroredPDUWithoutUpdateStillProducesDiagnostic(t *testing.T) {
+	badASPath := []byte{0x40, 0x02, 0x03, 0x02, 0x05, 0x00} // AS_SEQUENCE claims 5 ASNs, has none
+	keepalive := routeMirrorUpdatePDU(nil, nil, nil)[:19]
+	keepalive[18] = 4
+	binary.BigEndian.PutUint16(keepalive[16:18], 19)
+	tests := []struct {
+		name string
+		pdu  []byte
+	}{
+		{"UPDATE that cannot be decoded", routeMirrorUpdatePDU(nil, badASPath, []byte{24, 198, 51, 100})},
+		{"KEEPALIVE instead of an UPDATE", keepalive},
+		{"PDU shorter than a BGP header", []byte{0xff, 0xff, 0xff}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := bmp.UnmarshalBMPRouteMirrorMessage(routeMirrorWire(tt.pdu)); err == nil {
+				t.Fatal("without the Errored PDU code the parser accepted this message, want today's rejection")
+			}
+			rec := &recordingPublisher{}
+			p := NewProducer(rec, false).(*producer)
+			close(p.speakerReady)
+
+			p.producingWorker(parseFrames(t, bmpFrame(byte(bmp.RouteMirrorMsg), bmp.PeerType0, 0, routeMirrorWire(tt.pdu, 0)))[0])
+
+			got := collectPublications(t, rec.msgs)
+			if len(got.routes) != 0 || len(got.otherTypes) != 0 || len(got.diagnostics) != 1 {
+				t.Fatalf("published routes %d, other %v, diagnostics %d; want only one diagnostic", len(got.routes), got.otherTypes, len(got.diagnostics))
+			}
+			if d := got.diagnostics[0]; !bytes.Equal(d.BGPMessage, tt.pdu) || d.Update != nil || d.InfoCode != 0 {
+				t.Errorf("diagnostic = info_code %d, bgp_message %x, update %v; want 0, %x and no update", d.InfoCode, d.BGPMessage, d.Update, tt.pdu)
+			}
+			if _, hasUpdate := diagnosticKeys(t, rec.msgs[0].payload)["update"]; hasUpdate {
+				t.Errorf("payload = %s, want no update key", rec.msgs[0].payload)
 			}
 		})
 	}
@@ -239,23 +454,25 @@ func TestRouteMirrorParserToProducer(t *testing.T) {
 		isLocRIB bool
 	}
 	tests := []struct {
-		name     string
-		msgType  byte
-		peerType bmp.PeerType
-		flags    byte
-		body     []byte
-		want     []event
+		name            string
+		msgType         byte
+		peerType        bmp.PeerType
+		flags           byte
+		body            []byte
+		want            []event
+		wantDiagnostics int
 	}{
-		{"errored IPv4 NLRI", mirror, bmp.PeerType0, 0, routeMirrorWire(v4Update, 0), []event{{action: "del"}}},
-		{"errored IPv6 MP_REACH", mirror, bmp.PeerType0, 0, routeMirrorWire(routeMirrorUpdatePDU(nil, v6Attrs, nil), 0), []event{{action: "del"}}},
-		{"errored empty UPDATE is not End-of-RIB", mirror, bmp.PeerType0, 0, routeMirrorWire(routeMirrorUpdatePDU(nil, nil, nil), 0), nil},
-		{"overlong Information TLV is not Errored PDU", mirror, bmp.PeerType0, 0, append(overlongInfo, routeMirrorWire(v4Update)...), []event{{action: "add"}}},
-		{"errored Loc-RIB mirror ignored", mirror, bmp.PeerType3, 0, routeMirrorWire(v4Update, 0), nil},
-		{"Loc-RIB mirror ignored", mirror, bmp.PeerType3, 0, routeMirrorWire(v4Update), nil},
-		{"mirror with L set has no post-policy label", mirror, bmp.PeerType0, flagL, routeMirrorWire(v4Update), []event{{action: "add"}}},
-		{"errored mirror with L set has no post-policy label", mirror, bmp.PeerType0, flagL, routeMirrorWire(v4Update, 0), []event{{action: "del"}}},
-		{"post-policy Route Monitoring withdrawal", monitor, bmp.PeerType0, flagL, v4Withdraw, []event{{action: "del", postPol: true}}},
-		{"Loc-RIB Route Monitoring withdrawal", monitor, bmp.PeerType3, 0, v4Withdraw, []event{{action: "del", isLocRIB: true}}},
+		{"errored IPv4 NLRI", mirror, bmp.PeerType0, 0, routeMirrorWire(v4Update, 0), nil, 1},
+		{"errored IPv6 MP_REACH", mirror, bmp.PeerType0, 0, routeMirrorWire(routeMirrorUpdatePDU(nil, v6Attrs, nil), 0), nil, 1},
+		{"errored End-of-RIB shaped UPDATE", mirror, bmp.PeerType0, 0, routeMirrorWire(routeMirrorUpdatePDU(nil, nil, nil), 0), nil, 1},
+		{"overlong Information TLV is not Errored PDU", mirror, bmp.PeerType0, 0, append(overlongInfo, routeMirrorWire(v4Update)...), []event{{action: "add"}}, 0},
+		{"messages lost mirror keeps its add", mirror, bmp.PeerType0, 0, routeMirrorWire(v4Update, 1), []event{{action: "add"}}, 0},
+		{"errored Loc-RIB mirror ignored", mirror, bmp.PeerType3, 0, routeMirrorWire(v4Update, 0), nil, 0},
+		{"Loc-RIB mirror ignored", mirror, bmp.PeerType3, 0, routeMirrorWire(v4Update), nil, 0},
+		{"mirror with L set has no post-policy label", mirror, bmp.PeerType0, flagL, routeMirrorWire(v4Update), []event{{action: "add"}}, 0},
+		{"errored mirror with L set publishes only a diagnostic", mirror, bmp.PeerType0, flagL, routeMirrorWire(v4Update, 0), nil, 1},
+		{"post-policy Route Monitoring withdrawal", monitor, bmp.PeerType0, flagL, v4Withdraw, []event{{action: "del", postPol: true}}, 0},
+		{"Loc-RIB Route Monitoring withdrawal", monitor, bmp.PeerType3, 0, v4Withdraw, []event{{action: "del", isLocRIB: true}}, 0},
 	}
 	for _, tt := range tests {
 		for _, replay := range []bool{false, true} {
@@ -275,19 +492,16 @@ func TestRouteMirrorParserToProducer(t *testing.T) {
 					close(p.speakerReady)
 					p.producingWorker(msg)
 				}
+				published := collectPublications(t, rec.msgs)
 				var got []event
-				for _, m := range rec.msgs {
-					if m.msgType == bmp.PeerStateChangeMsg {
-						continue
-					}
-					var up UnicastPrefix
-					if err := json.Unmarshal(m.payload, &up); err != nil {
-						t.Fatalf("unmarshal published message: %v", err)
-					}
-					got = append(got, event{up.Action, up.IsAdjRIBInPost, up.IsLocRIB})
+				for _, route := range published.routes {
+					got = append(got, event{route.Action, route.IsAdjRIBInPost, route.IsLocRIB})
 				}
 				if !reflect.DeepEqual(got, tt.want) {
 					t.Fatalf("events = %+v, want %+v", got, tt.want)
+				}
+				if len(published.diagnostics) != tt.wantDiagnostics || len(published.otherTypes) != 0 {
+					t.Fatalf("diagnostics = %d, other message types = %v; want %d diagnostics and none", len(published.diagnostics), published.otherTypes, tt.wantDiagnostics)
 				}
 			})
 		}
