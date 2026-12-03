@@ -4,6 +4,13 @@ Message updates and major project changes should be documented here.
 
 ## [Unreleased]
 
+### 2026-11-27
+
+#### Fixed
+
+- SRv6 SID Structure TLV 1252 (RFC 9514 §8) with a length other than 4 is rejected. A value shorter than 4 octets previously crashed the process
+- A malformed SRv6 TLV (1038, 1106, 1162, 1250, 1251, 1252, or a sub-TLV of 1107/1108) in a BGP-LS Attribute now discards the whole attribute, with an error log naming the TLV, instead of publishing the other fields without it. RFC 9552 §8.2.2 requires this for invalid sub-TLV lengths; a wrong value length is discarded the same way so consumers never see a partial set of SIDs. The NLRI is still published without attribute fields, except BGP-LS-SPF, where it is treated as withdraw (RFC 9815 §7.1)
+
 ### 2026-11-16
 
 #### Fixed

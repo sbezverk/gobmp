@@ -325,6 +325,13 @@ func TestSplitLSNLRI80(t *testing.T) {
 			wantErr: "invalid bgp-ls attribute",
 		},
 		{
+			// RFC 9514 §8: the SID Structure value is four octets.
+			name:    "malformed SRv6 TLV discards the attribute",
+			nlri:    &ls.NLRI71{NLRI: []ls.Element{{Type: 1, LS: node}}},
+			update:  testLSUpdate(testLSSequence(), testLSStatus(), lsSPFTLV{typeID: 1252, value: []byte{40, 24, 16, 8, 0}}),
+			wantErr: "malformed SRv6 TLV 1252",
+		},
+		{
 			name:    "missing sequence number",
 			nlri:    &ls.NLRI71{NLRI: []ls.Element{{Type: 1, LS: node}}},
 			update:  testLSUpdate(testLSStatus()),
