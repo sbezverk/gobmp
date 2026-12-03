@@ -439,6 +439,40 @@ func (o *Operator) UnmarshalJSON(b []byte) error {
 	}{(*operatorJSON)(o), (*operatorFields)(o)})
 }
 
+// numericOperator reads an Operator of a numeric component, which has no NOT
+// or Match bit (RFC 8955 Section 4.2.1.1).
+type numericOperator Operator
+
+// UnmarshalJSON reads an Operator and ignores the not and match keys, and the
+// NotBit and MatchBit field names, whatever their JSON type.
+func (o *numericOperator) UnmarshalJSON(b []byte) error {
+	return json.Unmarshal(b, &struct {
+		*operatorJSON
+		*operatorFields
+		// These shallower fields shadow the embedded not and match fields.
+		NotKey     json.RawMessage `json:"not"`
+		MatchKey   json.RawMessage `json:"match"`
+		NotField   json.RawMessage `json:"NotBit"`
+		MatchField json.RawMessage `json:"MatchBit"`
+	}{operatorJSON: (*operatorJSON)(o), operatorFields: (*operatorFields)(o)})
+}
+
+// numericOpVal reads an OpVal of a numeric component.
+type numericOpVal OpVal
+
+// UnmarshalJSON reads an OpVal with numericOperator, which merges into the
+// existing operator.
+func (o *numericOpVal) UnmarshalJSON(b []byte) error {
+	type alias OpVal
+	aux := struct {
+		*alias
+		Op *numericOperator `json:"operator,omitempty"`
+	}{alias: (*alias)(o), Op: (*numericOperator)(o.Op)}
+	err := json.Unmarshal(b, &aux)
+	o.Op = (*Operator)(aux.Op)
+	return err
+}
+
 // NormalizeBitmaskOperators maps the published keys of TCP flags (type 9)
 // and fragment (type 12) bitmask operators (RFC 8955 Section 4.2.1.2) to
 // their bits: greater_than carries the NOT bit and equal the Match bit (see
@@ -666,6 +700,12 @@ func makeGenericSpec(b []byte) (Spec, int, error) {
 // On a reused type 9 or 12 operator, a lone "match":false or "not":false keeps
 // a bit that is already set.
 func (t *GenericSpec) UnmarshalJSON(b []byte) error {
+	// The type can follow op_val_pairs, so read it before the operators.
+	// The full decode below reports any error.
+	head := struct {
+		SpecType uint8 `json:"type"`
+	}{t.SpecType}
+	_ = json.Unmarshal(b, &head)
 	// Existing bitmask operators move to the published fields first, so the
 	// decode below and the final normalization see one form of each bit.
 	if isBitmaskSpec(t.SpecType) {
@@ -676,6 +716,9 @@ func (t *GenericSpec) UnmarshalJSON(b []byte) error {
 		}
 	}
 	defer t.NormalizeBitmaskOperators()
+	if !isBitmaskSpec(head.SpecType) {
+		return t.unmarshalNumericJSON(b)
+	}
 	// Use type alias to avoid infinite recursion
 	type Alias GenericSpec
 	aux := &struct {
@@ -691,6 +734,32 @@ func (t *GenericSpec) UnmarshalJSON(b []byte) error {
 func (o *Operator) moveBitmaskToPublished() {
 	o.GTBit, o.EQBit = o.GTBit || o.NotBit, o.EQBit || o.MatchBit
 	o.NotBit, o.MatchBit = false, false
+}
+
+// unmarshalNumericJSON reads a component whose operators have no NOT or Match
+// bit, so those keys are ignored. It decodes into the existing pairs, so
+// omitted fields keep their values, but it copies the pairs slice and so is
+// not exactly the merge encoding/json does.
+func (t *GenericSpec) unmarshalNumericJSON(b []byte) error {
+	aux := struct {
+		SpecType uint8           `json:"type,omitempty"`
+		OpVal    []*numericOpVal `json:"op_val_pairs,omitempty"`
+	}{SpecType: t.SpecType}
+	if t.OpVal != nil {
+		aux.OpVal = make([]*numericOpVal, len(t.OpVal))
+		for i, ov := range t.OpVal {
+			aux.OpVal[i] = (*numericOpVal)(ov)
+		}
+	}
+	err := json.Unmarshal(b, &aux)
+	t.SpecType, t.OpVal = aux.SpecType, nil
+	if aux.OpVal != nil {
+		t.OpVal = make([]*OpVal, len(aux.OpVal))
+		for i, ov := range aux.OpVal {
+			t.OpVal[i] = (*OpVal)(ov)
+		}
+	}
+	return err
 }
 
 // MarshalJSON returns a binary representation of FlowSPec GenericSpec. TCP

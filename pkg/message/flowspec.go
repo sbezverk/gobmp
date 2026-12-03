@@ -235,14 +235,18 @@ func makeGenericSpec(spec map[string]interface{}) (flowspec.Spec, error) {
 	if !ok {
 		return nil, fmt.Errorf("missing or invalid op_val_pairs field")
 	}
-	if s.OpVal, err = makeOpValPair(pairs); err != nil {
+	if s.OpVal, err = makeOpValPair(pairs, s.SpecType); err != nil {
 		return nil, err
 	}
 	s.NormalizeBitmaskOperators()
 	return s, nil
 }
 
-func makeOpValPair(src []interface{}) ([]*flowspec.OpVal, error) {
+// makeOpValPair reads the pairs of one component. Only TCP flags and fragment
+// use bitmask operators (RFC 8955 Sections 4.2.2.9 and 4.2.2.12), so the not
+// and match keys are ignored for every other type.
+func makeOpValPair(src []interface{}, specType uint8) ([]*flowspec.OpVal, error) {
+	isBitmask := specType == uint8(flowspec.Type9) || specType == uint8(flowspec.Type12)
 	ovp := make([]*flowspec.OpVal, len(src))
 	for i, s := range src {
 		m, ok := s.(map[string]interface{})
@@ -309,14 +313,14 @@ func makeOpValPair(src []interface{}) ([]*flowspec.OpVal, error) {
 				}
 				op.EQBit = v
 			}
-			if e, ok := opMap["not"]; ok {
+			if e, ok := opMap["not"]; ok && isBitmask {
 				v, ok := e.(bool)
 				if !ok {
 					return nil, fmt.Errorf("op_val_pairs[%d].operator.not: expected bool, got %T", i, e)
 				}
 				op.NotBit = v
 			}
-			if e, ok := opMap["match"]; ok {
+			if e, ok := opMap["match"]; ok && isBitmask {
 				v, ok := e.(bool)
 				if !ok {
 					return nil, fmt.Errorf("op_val_pairs[%d].operator.match: expected bool, got %T", i, e)

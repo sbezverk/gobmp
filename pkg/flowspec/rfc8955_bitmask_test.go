@@ -3,6 +3,7 @@ package flowspec
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -206,8 +207,66 @@ func TestOperator_JSONKeepsFieldsItDoesNotSet(t *testing.T) {
 	})
 }
 
+// Numeric components have no NOT or Match bit, so the not and match keys are
+// ignored whatever their JSON type, and wherever type sits in the object.
+func TestGenericSpec_IgnoresNotAndMatchOnNumericComponents(t *testing.T) {
+	operators := []struct{ name, json string }{
+		{"string not and match keys", `"not":"metadata","match":"metadata"`},
+		{"boolean not and match keys", `"not":true,"match":true`},
+		{"boolean NotBit and MatchBit names", `"NotBit":true,"MatchBit":true`},
+		{"string NotBit and MatchBit names", `"NotBit":"metadata","MatchBit":"metadata"`},
+	}
+	want := Operator{EOLBit: true, Length: 1, EQBit: true}
+	for _, specType := range []int{3, 10} {
+		for _, op := range operators {
+			for _, typeFirst := range []bool{true, false} {
+				typeKey := fmt.Sprintf(`"type":%d`, specType)
+				pairs := `"op_val_pairs":[{"operator":{"end_of_list_bit":true,"value_length":1,"equal":true,` + op.json + `},"value":"Bg=="}]`
+				input, order := "{"+pairs+","+typeKey+"}", "after"
+				if typeFirst {
+					input, order = "{"+typeKey+","+pairs+"}", "before"
+				}
+				t.Run(fmt.Sprintf("type %d ignores %s with type %s op_val_pairs", specType, op.name, order), func(t *testing.T) {
+					var g GenericSpec
+
+					if err := json.Unmarshal([]byte(input), &g); err != nil {
+						t.Fatal(err)
+					}
+
+					if got := *g.OpVal[0].Op; got != want {
+						t.Errorf("got %+v, want %+v", got, want)
+					}
+					b, err := json.Marshal(&g)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if strings.Contains(string(b), `"not"`) || strings.Contains(string(b), `"match"`) {
+						t.Errorf("Marshal = %s, want no not or match key", b)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Types 9 and 12 read not and match wherever type sits in the object.
+func TestGenericSpec_ReadsNotAndMatchWhenTypeFollowsPairs(t *testing.T) {
+	input := `{"op_val_pairs":[{"operator":{"not":true,"match":true},"value":"AQ=="}],"type":12}`
+	var g GenericSpec
+
+	if err := json.Unmarshal([]byte(input), &g); err != nil {
+		t.Fatal(err)
+	}
+
+	want := Operator{NotBit: true, MatchBit: true}
+	if got := *g.OpVal[0].Op; got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
 // Decoding into a populated GenericSpec merges into its pairs, so a partial
-// operator keeps the fields the JSON omits.
+// operator keeps the fields the JSON omits. The numeric path copies the pairs
+// slice, so it is not exactly the merge encoding/json does.
 func TestGenericSpec_JSONMergesIntoExistingPairs(t *testing.T) {
 	t.Run("type 3 keeps omitted operator fields", func(t *testing.T) {
 		g := GenericSpec{SpecType: 3, OpVal: []*OpVal{{Op: &Operator{Length: 2, EOLBit: true, EQBit: true}, Val: []byte{1, 2}}}}
