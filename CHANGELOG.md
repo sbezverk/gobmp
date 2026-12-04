@@ -14,7 +14,14 @@ Message updates and major project changes should be documented here.
 
 #### Added
 
+- Topic `gobmp.parsed.route_mirror_error` (Kafka and NATS) carries one message per Route Mirroring message with code 0 "Errored PDU": `router_hash`, `router_ip`, `peer_hash`, `peer_rd`, `peer_ip`, `remote_bgp_id`, `peer_asn`, `peer_type` and `timestamp`, the keys that existing messages already use, plus `info_code` (0), `bgp_message` (the BGP Message TLV as received, base64) and `update` (the decoded UPDATE, best effort, omitted when it cannot be decoded). Code 0 without a BGP Message TLV is logged and produces no diagnostic. Route Mirroring messages from Loc-RIB peers are not reported. NATS consumers subscribed to `gobmp.parsed.*` also receive this subject and should filter by subject if they do not want it. On Kafka, a failure to create this topic is logged and does not stop startup. With `--kafka-skip-topic-creation=true`, gobmp checks once at startup that this topic exists. If it is missing or cannot be created, the diagnostics are dropped (one warning) until gobmp restarts and the topic is available; failures on all other topics still do. A diagnostic received before the router's first Peer Up carries `router_ip` and `router_hash` from the BMP connection's source address. The `timestamp` is a hint, not a join key
 - Peer Up and Peer Down messages on the parsed peer topic carry `speaker_ip`, the remote address of the BMP TCP connection; it is omitted when the address is unknown, and `router_ip` and `router_hash` are unchanged, so a consumer that only knows the TCP source can map the connection to `router_ip` even when the router sends BMP from a loopback different from its BGP local address
+
+#### Fixed
+
+- A BMP Route Mirroring message whose Information TLV has code 0 "Errored PDU" (RFC 7854 §4.7) published the routes of its BGP UPDATE as `add`, although the router did not accept that UPDATE. Such a message now publishes nothing on any route topic and never produces an End-of-RIB marker. It is reported once on the new `gobmp.parsed.route_mirror_error` topic, also when the UPDATE cannot be decoded or the BGP message is not an UPDATE. Only a 2-byte Information TLV value is read as a code
+- Route Mirroring messages from a Loc-RIB peer are ignored (RFC 9069 §5.5)
+- Routes from a Route Mirroring message no longer carry a post-policy label when the per-peer header L flag is set; the flag has no significance for Route Mirroring (RFC 7854 §4.2)
 
 ### 2026-11-12
 

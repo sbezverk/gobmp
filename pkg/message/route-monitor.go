@@ -42,6 +42,13 @@ func (p *producer) produceRouteMessage(msg bmp.Message) {
 			glog.Errorf("route mirror message is nil")
 			return
 		}
+		if routeMirrorMsg.Errored() {
+			// An errored mirror is a diagnostic only and never changes route
+			// state, so no route topic gets an event.
+			p.produceRouteMirrorError(msg.PeerHeader, routeMirrorMsg)
+			return
+		}
+		msg.PeerHeader = msg.PeerHeader.WithoutPolicyFlag()
 		update, err = routeMirrorMsg.GetBGPUpdate()
 		if err != nil {
 			glog.Errorf("failed to get BGP update from route mirror message with error: %+v", err)
