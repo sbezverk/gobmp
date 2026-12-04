@@ -413,6 +413,71 @@ func TestGenericSpec_JSONReusedBitmaskOperator(t *testing.T) {
 	})
 }
 
+// An operator that the input detaches from the spec keeps its NOT and Match
+// bits, because other Go values may still point to it.
+func TestGenericSpec_JSONKeepsDetachedOperators(t *testing.T) {
+	inputs := map[string]string{
+		"null pairs":    `{"op_val_pairs":null}`,
+		"empty pairs":   `{"op_val_pairs":[]}`,
+		"null operator": `{"op_val_pairs":[{"operator":null}]}`,
+	}
+	for name, input := range inputs {
+		t.Run("keeps bits when input has "+name, func(t *testing.T) {
+			g := wireGenericSpec(t, []byte{9, 0x83, 0x02})
+			kept := g.OpVal[0].Op
+			want := *kept
+			if err := json.Unmarshal([]byte(input), g); err != nil {
+				t.Fatal(err)
+			}
+			if *kept != want {
+				t.Errorf("detached operator = %+v, want %+v", *kept, want)
+			}
+		})
+	}
+	twoPairs := []byte{9, 0x02, 0x02, 0x81, 0x02} // not, then match with end of list
+	t.Run("keeps bits of the detached and attached operator when input truncates pairs", func(t *testing.T) {
+		g := wireGenericSpec(t, twoPairs)
+		first, second := g.OpVal[0].Op, g.OpVal[1].Op
+		wantFirst, wantSecond := *first, *second
+		if err := json.Unmarshal([]byte(`{"op_val_pairs":[{}]}`), g); err != nil {
+			t.Fatal(err)
+		}
+		if *first != wantFirst {
+			t.Errorf("attached operator = %+v, want %+v", *first, wantFirst)
+		}
+		if *second != wantSecond {
+			t.Errorf("detached operator = %+v, want %+v", *second, wantSecond)
+		}
+	})
+	t.Run("keeps bitmask form of operators when decoding fails after truncating pairs", func(t *testing.T) {
+		g := wireGenericSpec(t, twoPairs)
+		first, second := g.OpVal[0].Op, g.OpVal[1].Op
+		wantFirst, wantSecond := *first, *second
+		input := `{"op_val_pairs":[{"operator":{"equal":"x"}}]}`
+		if err := json.Unmarshal([]byte(input), g); err == nil {
+			t.Fatal("Unmarshal error = nil, want a type error")
+		}
+		if *first != wantFirst {
+			t.Errorf("attached operator = %+v, want %+v", *first, wantFirst)
+		}
+		if *second != wantSecond {
+			t.Errorf("detached operator = %+v, want %+v", *second, wantSecond)
+		}
+	})
+	t.Run("keeps numeric fields explicitly decoded before detaching", func(t *testing.T) {
+		g := wireGenericSpec(t, []byte{9, 0x82, 0x02})
+		kept := g.OpVal[0].Op
+		input := `{"type":3,"op_val_pairs":[{"operator":{"equal":true},"operator":null}]}`
+		if err := json.Unmarshal([]byte(input), g); err != nil {
+			t.Fatal(err)
+		}
+		want := Operator{EOLBit: true, Length: 1, NotBit: true, EQBit: true}
+		if *kept != want {
+			t.Errorf("detached operator = %+v, want %+v", *kept, want)
+		}
+	})
+}
+
 // A bad type value is reported, but the pairs are still decoded.
 func TestGenericSpec_JSONDecodesPairsWhenTypeIsInvalid(t *testing.T) {
 	for _, badType := range []string{`"bad"`, `300`} {

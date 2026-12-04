@@ -708,12 +708,18 @@ func (t *GenericSpec) UnmarshalJSON(b []byte) error {
 	_ = json.Unmarshal(b, &head)
 	// Existing bitmask operators move to the published fields first, so the
 	// decode below and the final normalization see one form of each bit.
-	if isBitmaskSpec(t.SpecType) {
+	// Defers run last-in first-out, so normalization runs before the restore
+	// of operators the input detached.
+	if isBitmaskSpec(t.SpecType) && len(t.OpVal) != 0 {
+		original := make(map[*Operator]Operator, len(t.OpVal))
 		for _, ov := range t.OpVal {
-			if ov != nil && ov.Op != nil {
-				ov.Op.moveBitmaskToPublished()
+			if ov == nil || ov.Op == nil || (!ov.Op.NotBit && !ov.Op.MatchBit) {
+				continue
 			}
+			original[ov.Op] = *ov.Op
+			ov.Op.moveBitmaskToPublished()
 		}
+		defer t.restoreDetachedBitmaskOperators(original)
 	}
 	defer t.NormalizeBitmaskOperators()
 	if !isBitmaskSpec(head.SpecType) {
@@ -727,6 +733,25 @@ func (t *GenericSpec) UnmarshalJSON(b []byte) error {
 		Alias: (*Alias)(t),
 	}
 	return json.Unmarshal(b, &aux)
+}
+
+// restoreDetachedBitmaskOperators removes the temporary field mapping from
+// operators that are no longer in the spec. Other Go values may still hold
+// pointers to them. Preserve any explicit updates made during decoding.
+func (t *GenericSpec) restoreDetachedBitmaskOperators(original map[*Operator]Operator) {
+	for _, ov := range t.OpVal {
+		if ov != nil {
+			delete(original, ov.Op)
+		}
+	}
+	for op, before := range original {
+		if before.NotBit && op.GTBit {
+			op.GTBit, op.NotBit = before.GTBit, true
+		}
+		if before.MatchBit && op.EQBit {
+			op.EQBit, op.MatchBit = before.EQBit, true
+		}
+	}
 }
 
 // moveBitmaskToPublished moves the NOT and Match bits of a bitmask operator to
