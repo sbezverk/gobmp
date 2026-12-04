@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -115,6 +116,11 @@ type publisher struct {
 	doneCh       chan struct{}
 	stopOnce     sync.Once
 	topicPrefix  string
+	// routeMirrorErrorUnavailable is set when provisioning that topic failed.
+	// Its messages are dropped so a missing topic cannot fill Sarama's queue
+	// and block Input() for the route topics.
+	routeMirrorErrorUnavailable bool
+	routeMirrorErrorDropOnce    sync.Once
 }
 
 // topicForMessage maps a BMP message type to its Kafka topic.
@@ -185,6 +191,12 @@ func (p *publisher) PublishMessage(t int, key []byte, msg []byte) error {
 	topic, ok := topicForMessage(t)
 	if !ok {
 		return fmt.Errorf("not implemented")
+	}
+	if t == bmp.RouteMirrorErrorMsg && p.routeMirrorErrorUnavailable {
+		p.routeMirrorErrorDropOnce.Do(func() {
+			glog.Warningf("Dropping route mirror error diagnostics: topic %s was not provisioned (further drops are not logged)", WithTopicPrefix(p.topicPrefix, topic))
+		})
+		return nil
 	}
 	return p.produceMessage(WithTopicPrefix(p.topicPrefix, topic), key, msg)
 }
@@ -258,6 +270,8 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 		ca                    sarama.ClusterAdmin
 		err                   error
 		adminOwnedByPublisher bool
+
+		routeMirrorErrorUnavailable bool
 	)
 	defer func() {
 		if ca != nil && !adminOwnedByPublisher {
@@ -285,12 +299,23 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 				ConfigEntries:     map[string]string{"retention.ms": kConfig.TopicRetentionTimeMs},
 			}
 			if err := ensureTopic(ca, topicCreateTimeout, spec); err != nil {
+				if t == RouteMirrorErrorMessageTopic {
+					// Existing ACLs may predate this topic; keep starting up.
+					glog.Errorf("Failed to ensure optional topic %s, its messages will be dropped: %+v", spec.Name, err)
+					routeMirrorErrorUnavailable = true
+					continue
+				}
 				glog.Errorf("New Kafka publisher failed to ensure requested topics with error: %+v", err)
 				return nil, err
 			}
 		}
 	} else {
 		glog.Infof("Kafka topic creation skipped; topics must be pre-created before publishing")
+		topic := WithTopicPrefix(kConfig.TopicPrefix, RouteMirrorErrorMessageTopic)
+		if err := checkTopicExists(kafkaSrvs, config, topic); err != nil {
+			glog.Errorf("Optional topic %s is not available, its messages will be dropped: %+v", topic, err)
+			routeMirrorErrorUnavailable = true
+		}
 	}
 	producer, err := sarama.NewAsyncProducer(kafkaSrvs, config)
 	if err != nil {
@@ -324,7 +349,30 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 		config:       config,
 		producer:     producer,
 		topicPrefix:  kConfig.TopicPrefix,
+
+		routeMirrorErrorUnavailable: routeMirrorErrorUnavailable,
 	}, nil
+}
+
+// checkTopicExists reports an error when the metadata of all topics cannot be
+// read or does not list topic. It never creates the topic.
+func checkTopicExists(addrs []string, config *sarama.Config, topic string) error {
+	client, err := sarama.NewClient(addrs, config)
+	if err != nil {
+		return fmt.Errorf("create client: %w", err)
+	}
+	defer func() { _ = client.Close() }()
+	if err := client.RefreshMetadata(); err != nil {
+		return fmt.Errorf("refresh metadata: %w", err)
+	}
+	topics, err := client.Topics()
+	if err != nil {
+		return fmt.Errorf("list topics: %w", err)
+	}
+	if !slices.Contains(topics, topic) {
+		return errors.New("topic does not exist")
+	}
+	return nil
 }
 
 func validator(kConfig *Config) error {

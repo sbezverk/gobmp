@@ -2,7 +2,9 @@ package message
 
 import (
 	"bytes"
+	"crypto/md5"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -558,6 +560,142 @@ func TestProduceRouteMessageRejectsInvalidPayloads(t *testing.T) {
 			p.produceRouteMessage(tt.msg)
 			if len(publisher.msgs) != 0 {
 				t.Fatalf("published %d messages for invalid route input, want 0", len(publisher.msgs))
+			}
+		})
+	}
+}
+
+const mirrorSpeakerIP = "198.51.100.1"
+
+func mirrorPeerHeader(t *testing.T, peerIP string) *bmp.PerPeerHeader {
+	t.Helper()
+	ph := makePeerHeader(t, bmp.PeerType0, 0)
+	copy(ph.PeerAddress[12:], parseIPv4(t, peerIP))
+	return ph
+}
+
+func erroredMirrorMessage(t *testing.T, peerIP string) bmp.Message {
+	t.Helper()
+	pdu := routeMirrorUpdatePDU(nil, nil, nil)
+	rm, err := bmp.UnmarshalBMPRouteMirrorMessage(routeMirrorWire(pdu, 0))
+	if err != nil {
+		t.Fatalf("UnmarshalBMPRouteMirrorMessage() error = %v", err)
+	}
+	return bmp.Message{SpeakerIP: mirrorSpeakerIP, PeerHeader: mirrorPeerHeader(t, peerIP), Payload: rm}
+}
+
+func peerUpFor(t *testing.T, peerIP, localIP string) bmp.Message {
+	t.Helper()
+	return bmp.Message{SpeakerIP: mirrorSpeakerIP, PeerHeader: mirrorPeerHeader(t, peerIP), Payload: buildPeerUpMessage(t, localIP)}
+}
+
+func md5HexOf(s string) string {
+	sum := md5.Sum([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+// RFC 7854 Section 4.7: an errored mirror may arrive before any Peer Up. It is
+// published once at once, and neither Peer Up (B's, then A's) republishes or
+// loses it.
+func TestPrePeerUpErroredRouteMirrorPublishedOnceImmediately(t *testing.T) {
+	const peerA, peerB = "192.0.2.10", "192.0.2.20"
+	publisher := &recordingPublisher{}
+	p := NewProducer(publisher, false).(*producer)
+
+	p.producingWorker(erroredMirrorMessage(t, peerA))
+
+	if got := collectPublications(t, publisher.msgs); len(got.diagnostics) != 1 {
+		t.Fatalf("diagnostics after the errored mirror = %d, want 1", len(got.diagnostics))
+	}
+	if len(p.prePeerUp) != 0 {
+		t.Errorf("buffered messages = %d, want 0", len(p.prePeerUp))
+	}
+
+	p.producingWorker(peerUpFor(t, peerB, "203.0.113.5"))
+	p.producingWorker(peerUpFor(t, peerA, "203.0.113.5"))
+
+	got := collectPublications(t, publisher.msgs)
+	if len(got.diagnostics) != 1 {
+		t.Fatalf("diagnostics after both Peer Ups = %d, want 1", len(got.diagnostics))
+	}
+	if len(got.routes) != 0 || len(got.otherTypes) != 0 {
+		t.Errorf("routes = %d, other types = %v, want none", len(got.routes), got.otherTypes)
+	}
+	d := got.diagnostics[0]
+	wantHash := md5HexOf(mirrorSpeakerIP)
+	if d.RouterIP != mirrorSpeakerIP {
+		t.Errorf("router_ip = %q, want %q", d.RouterIP, mirrorSpeakerIP)
+	}
+	if d.RouterHash != wantHash {
+		t.Errorf("router_hash = %q, want %q", d.RouterHash, wantHash)
+	}
+	if d.PeerIP != peerA {
+		t.Errorf("peer_ip = %q, want %q", d.PeerIP, peerA)
+	}
+	for _, m := range publisher.msgs {
+		if m.msgType == bmp.RouteMirrorErrorMsg && string(m.hash) != wantHash {
+			t.Errorf("publish key = %q, want %q", m.hash, wantHash)
+		}
+	}
+	if len(p.prePeerUp) != 0 {
+		t.Errorf("buffered messages after Peer Ups = %d, want 0", len(p.prePeerUp))
+	}
+}
+
+// After B's Peer Up the router identity is known, so an errored mirror for A,
+// which has no Peer Up yet, carries B's Peer Up local address as router_ip.
+func TestErroredRouteMirrorAfterOtherPeerUpUsesRouterLocalAddress(t *testing.T) {
+	const peerA, peerB, local = "192.0.2.10", "192.0.2.20", "203.0.113.5"
+	publisher := &recordingPublisher{}
+	p := NewProducer(publisher, false).(*producer)
+
+	p.producingWorker(peerUpFor(t, peerB, local))
+	p.producingWorker(erroredMirrorMessage(t, peerA))
+
+	got := collectPublications(t, publisher.msgs)
+	if len(got.diagnostics) != 1 {
+		t.Fatalf("diagnostics = %d, want 1", len(got.diagnostics))
+	}
+	d := got.diagnostics[0]
+	if d.RouterIP != local {
+		t.Errorf("router_ip = %q, want %q", d.RouterIP, local)
+	}
+	if d.RouterHash != md5HexOf(local) {
+		t.Errorf("router_hash = %q, want %q", d.RouterHash, md5HexOf(local))
+	}
+	if d.PeerIP != peerA {
+		t.Errorf("peer_ip = %q, want %q", d.PeerIP, peerA)
+	}
+}
+
+func TestProducingWorkerRouteMirrorNilInputsPublishNothing(t *testing.T) {
+	const peer = "192.0.2.10"
+	erroredNilHeader := erroredMirrorMessage(t, peer)
+	erroredNilHeader.PeerHeader = nil
+	nilPayload := bmp.Message{SpeakerIP: mirrorSpeakerIP, PeerHeader: mirrorPeerHeader(t, peer), Payload: (*bmp.RouteMirror)(nil)}
+	tests := []struct {
+		name   string
+		msg    bmp.Message
+		peerUp bool
+	}{
+		{name: "nil payload before Peer Up", msg: nilPayload},
+		{name: "nil payload after Peer Up", msg: nilPayload, peerUp: true},
+		{name: "errored mirror without peer header before Peer Up", msg: erroredNilHeader},
+		{name: "errored mirror without peer header after Peer Up", msg: erroredNilHeader, peerUp: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &recordingPublisher{}
+			p := NewProducer(publisher, false).(*producer)
+			if tt.peerUp {
+				p.producingWorker(peerUpFor(t, peer, "203.0.113.5"))
+			}
+			published := len(publisher.msgs)
+
+			p.producingWorker(tt.msg)
+
+			if got := len(publisher.msgs) - published; got != 0 {
+				t.Errorf("messages published = %d, want 0", got)
 			}
 		})
 	}

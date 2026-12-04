@@ -599,6 +599,13 @@ RD encodings such as types 0 and 2 ([RFC 4364 §4.2](https://www.rfc-editor.org/
 
 A Route Mirroring message with Information code 0 "Errored PDU" produces one
 message on `gobmp.parsed.route_mirror_error` and nothing on any route topic.
+NATS consumers subscribed to `gobmp.parsed.*` also receive the
+`gobmp.parsed.route_mirror_error` subject and should filter by subject if they
+do not want it. On Kafka, a failure to create this topic is logged and does not
+stop startup. With `--kafka-skip-topic-creation=true`, gobmp checks once at
+startup that this topic exists, and no other topic. If the topic is missing or
+cannot be created, the diagnostics are dropped, with one warning, until gobmp
+restarts and the topic is available.
 Consumers must not change route state from it. Code 0 without a BGP Message TLV
 is logged and produces no diagnostic. The diagnostic carries `info_code` (0),
 `bgp_message` (the BGP Message TLV as received, base64) and, when gobmp can
@@ -608,7 +615,9 @@ retry on a bad AS_PATH), and its keys are the Go field names of `bgp.Update`.
 The peer and `timestamp` keys are copied from the per-peer header. The
 timestamp is a hint, not a join key: it can be zero and Route Monitoring need
 not carry the same value. Route Mirroring messages for Loc-RIB peers are
-ignored (RFC 9069 §5.5).
+ignored (RFC 9069 §5.5). A diagnostic received before the router's first Peer
+Up carries `router_ip` and `router_hash` from the BMP connection's source
+address.
 
 When `--split-af=false`, MUP IPv4 and IPv6 messages are published to
 `gobmp.parsed.mup` instead of the split `gobmp.parsed.mup_v4` and
