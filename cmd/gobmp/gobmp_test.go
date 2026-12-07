@@ -260,6 +260,8 @@ func newTestFlagSet() *flag.FlagSet {
 	fs.StringVar(&kafkaSkipTopicCreation, "kafka-skip-topic-creation", "false", "")
 	fs.BoolVar(&kafkaTLS, "kafka-tls", false, "")
 	fs.StringVar(&kafkaCA, "kafka-ca", "", "")
+	fs.StringVar(&kafkaClientCert, "kafka-client-cert", "", "")
+	fs.StringVar(&kafkaClientKey, "kafka-client-key", "", "")
 	fs.StringVar(&natsSrv, "nats-server", "", "")
 	fs.StringVar(&splitAF, "split-af", "", "")
 	fs.StringVar(&dump, "dump", "", "")
@@ -718,6 +720,32 @@ func TestApplyConfigOverrides_KafkaTLS(t *testing.T) {
 	}
 	if got, want := cfg.KafkaConfig.KafkaCA, "/etc/pki/tls/certs/example-ca.pem"; got != want {
 		t.Errorf("KafkaCA = %q, want %q", got, want)
+	}
+}
+
+func TestApplyConfigOverrides_KafkaClientCertificate(t *testing.T) {
+	fs := newTestFlagSet()
+	for name, value := range map[string]string{
+		"kafka-client-cert": "/etc/gobmp/client.pem",
+		"kafka-client-key":  "/etc/gobmp/client-key.pem",
+	} {
+		if err := fs.Set(name, value); err != nil {
+			t.Fatalf("failed to set flag %s: %v", name, err)
+		}
+	}
+
+	cfg := &config.Config{KafkaConfig: &config.KafkaConfig{
+		KafkaClientCert: "/old/client.pem",
+		KafkaClientKey:  "/old/client-key.pem",
+	}}
+	if err := applyConfigOverrides(cfg, fs); err != nil {
+		t.Fatalf("applyConfigOverrides: %v", err)
+	}
+	if got, want := cfg.KafkaConfig.KafkaClientCert, "/etc/gobmp/client.pem"; got != want {
+		t.Errorf("KafkaClientCert = %q, want %q", got, want)
+	}
+	if got, want := cfg.KafkaConfig.KafkaClientKey, "/etc/gobmp/client-key.pem"; got != want {
+		t.Errorf("KafkaClientKey = %q, want %q", got, want)
 	}
 }
 

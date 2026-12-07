@@ -12,30 +12,39 @@ import (
 // broker's certificate against; when empty the host's system trust store is
 // used.
 //
-// This is one-way (server-authenticated) TLS. The client presents no
-// certificate, which matches brokers that use network scope rather than
-// client certificates for authorization.
-func newTLSConfig(caFile string) (*tls.Config, error) {
+// This is one-way (server-authenticated) TLS by default. If clientCert and clientKey
+// are provided, mutual TLS is enabled and the client presents its certificate.
+func newTLSConfig(caFile, clientCert, clientKey string) (*tls.Config, error) {
+	if (clientCert == "") != (clientKey == "") {
+		return nil, fmt.Errorf("kafka: client certificate and key must be provided together")
+	}
+
 	cfg := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 	}
-	if caFile == "" {
-		return cfg, nil
+	if caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("kafka: cannot read CA file %q: %w", caFile, err)
+		}
+		pool := x509.NewCertPool()
+		// AppendCertsFromPEM reports failure with a bool rather than an error, and
+		// silently ignores unparsable blocks. Without this check a typo'd or
+		// truncated bundle yields an empty pool and the handshake fails later with
+		// an opaque "unknown authority" instead of naming the real problem.
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("kafka: no certificates found in CA file %q", caFile)
+		}
+		cfg.RootCAs = pool
 	}
 
-	pem, err := os.ReadFile(caFile)
-	if err != nil {
-		return nil, fmt.Errorf("kafka: cannot read CA file %q: %w", caFile, err)
+	if clientCert != "" && clientKey != "" {
+		cert, err := tls.LoadX509KeyPair(clientCert, clientKey)
+		if err != nil {
+			return nil, fmt.Errorf("kafka: cannot load client certificate %q and key %q: %w", clientCert, clientKey, err)
+		}
+		cfg.Certificates = []tls.Certificate{cert}
 	}
-	pool := x509.NewCertPool()
-	// AppendCertsFromPEM reports failure with a bool rather than an error, and
-	// silently ignores unparsable blocks. Without this check a typo'd or
-	// truncated bundle yields an empty pool and the handshake fails later with
-	// an opaque "unknown authority" instead of naming the real problem.
-	if !pool.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("kafka: no certificates found in CA file %q", caFile)
-	}
-	cfg.RootCAs = pool
 
 	return cfg, nil
 }

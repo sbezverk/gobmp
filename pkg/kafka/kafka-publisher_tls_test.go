@@ -164,8 +164,8 @@ func TestNewKafkaPublisherTLSMockBroker(t *testing.T) {
 	}
 }
 
-// TestNewKafkaPublisherTLSTopicCreation is the same success path with topic
-// creation left on, which is what a TLS deployment actually gets:
+// TestNewKafkaPublisherTLSTopicCreation is the mTLS success path with topic
+// creation left on, which is what a default Kafka deployment actually gets:
 // SkipTopicCreation defaults to false, so the first thing a TLS user reaches is
 // ClusterAdmin, and after it the controller-broker connection. Both are opened
 // from the same sarama config the TLS branch populated, so both have to come up
@@ -175,11 +175,25 @@ func TestNewKafkaPublisherTLSTopicCreation(t *testing.T) {
 	serverCert, caPEM := newSelfSignedCert(t)
 	caFile := filepath.Join(t.TempDir(), "ca.pem")
 	writeFile(t, caFile, string(caPEM))
+	clientCertPEM, clientKeyPEM, clientCAPEM := newTestClientIdentity(t)
+	clientCertFile := filepath.Join(t.TempDir(), "client-cert.pem")
+	clientKeyFile := filepath.Join(t.TempDir(), "client-key.pem")
+	writeFile(t, clientCertFile, string(clientCertPEM))
+	writeFile(t, clientKeyFile, string(clientKeyPEM))
+	clientCAPool := x509.NewCertPool()
+	if !clientCAPool.AppendCertsFromPEM(clientCAPEM) {
+		t.Fatal("failed to add client CA certificate to test pool")
+	}
 
 	mb := sarama.NewMockBroker(t, 1)
 	defer mb.Close()
 
-	proxy := startTLSProxy(t, mb.Addr(), serverCert)
+	proxy := startTLSProxyWithConfig(t, mb.Addr(), &tls.Config{
+		Certificates: []tls.Certificate{serverCert},
+		ClientCAs:    clientCAPool,
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		MinVersion:   tls.VersionTLS12,
+	})
 	defer proxy.Close()
 
 	// Cap CreateTopics (API key 19) at V4 so MockCreateTopicsResponse applies;
@@ -209,6 +223,8 @@ func TestNewKafkaPublisherTLSTopicCreation(t *testing.T) {
 		SkipTopicCreation:    false,
 		TLS:                  true,
 		CAFile:               caFile,
+		ClientCert:           clientCertFile,
+		ClientKey:            clientKeyFile,
 	}
 
 	type result struct {
@@ -232,11 +248,91 @@ func TestNewKafkaPublisherTLSTopicCreation(t *testing.T) {
 		// ClusterAdmin, the controller broker and the producer each connect, so
 		// more than the single handshake of the skip=true case is expected.
 		if got := proxy.handshakes(); got < 2 {
-			t.Errorf("completed %d TLS handshakes, want at least 2 (cluster admin, controller broker, producer)", got)
+			t.Errorf("completed %d mTLS handshakes, want at least 2 (cluster admin, controller broker, producer)", got)
 		}
 		r.p.Stop()
 	case <-time.After(30 * time.Second):
 		t.Fatal("NewKafkaPublisher did not return: the admin or controller connection never completed a TLS handshake")
+	}
+}
+
+func TestTLSListenerRejectsMissingClientCertificate(t *testing.T) {
+	serverCert, serverCAPEM := newSelfSignedCert(t)
+	_, _, clientCAPEM := newTestClientIdentity(t)
+	clientCAPool := x509.NewCertPool()
+	if !clientCAPool.AppendCertsFromPEM(clientCAPEM) {
+		t.Fatal("failed to add client CA certificate to test pool")
+	}
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{serverCert},
+		ClientCAs:    clientCAPool,
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		MinVersion:   tls.VersionTLS12,
+	})
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+	serverHandshake := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			serverHandshake <- err
+			return
+		}
+		defer conn.Close()
+		serverHandshake <- conn.(*tls.Conn).Handshake()
+	}()
+
+	serverCAPool := x509.NewCertPool()
+	if !serverCAPool.AppendCertsFromPEM(serverCAPEM) {
+		t.Fatal("failed to add broker CA certificate to test pool")
+	}
+	conn, clientErr := tls.Dial("tcp", listener.Addr().String(), &tls.Config{
+		RootCAs:    serverCAPool,
+		MinVersion: tls.VersionTLS12,
+	})
+	if conn != nil {
+		_ = conn.Close()
+	}
+	select {
+	case serverErr := <-serverHandshake:
+		if serverErr == nil {
+			t.Fatalf("TLS listener accepted a client without a certificate (client error: %v)", clientErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("TLS listener did not complete the handshake")
+	}
+}
+
+func TestValidatorClientCertificatePair(t *testing.T) {
+	tests := []struct {
+		name      string
+		tls       bool
+		cert      string
+		key       string
+		wantError bool
+	}{
+		{name: "regular TLS without client identity", tls: true},
+		{name: "mTLS with complete identity", tls: true, cert: "client.pem", key: "client-key.pem"},
+		{name: "certificate without key", tls: true, cert: "client.pem", wantError: true},
+		{name: "key without certificate", tls: true, key: "client-key.pem", wantError: true},
+		{name: "client identity requires TLS", cert: "client.pem", key: "client-key.pem", wantError: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &Config{
+				ServerAddress:        "127.0.0.1:9092",
+				TopicRetentionTimeMs: "900000",
+				TLS:                  tt.tls,
+				ClientCert:           tt.cert,
+				ClientKey:            tt.key,
+			}
+			err := validator(cfg)
+			if (err != nil) != tt.wantError {
+				t.Fatalf("validator() error = %v, wantError %v", err, tt.wantError)
+			}
+		})
 	}
 }
 
@@ -263,7 +359,7 @@ func TestNewTLSConfigVerifiesPeer(t *testing.T) {
 			caFile := filepath.Join(t.TempDir(), "ca.pem")
 			writeFile(t, caFile, string(tt.caPEM))
 
-			cfg, err := newTLSConfig(caFile)
+			cfg, err := newTLSConfig(caFile, "", "")
 			if err != nil {
 				t.Fatalf("newTLSConfig: %v", err)
 			}
@@ -350,11 +446,15 @@ type tlsProxy struct {
 
 func startTLSProxy(t *testing.T, target string, cert tls.Certificate) *tlsProxy {
 	t.Helper()
-
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+	return startTLSProxyWithConfig(t, target, &tls.Config{
 		Certificates: []tls.Certificate{cert},
 		MinVersion:   tls.VersionTLS12,
 	})
+}
+
+func startTLSProxyWithConfig(t *testing.T, target string, config *tls.Config) *tlsProxy {
+	t.Helper()
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", config)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -430,11 +530,15 @@ func (p *tlsProxy) Close() {
 // reason.
 func startTLSHandshakeServer(t *testing.T, cert tls.Certificate) (string, func()) {
 	t.Helper()
-
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+	return startTLSHandshakeServerWithConfig(t, &tls.Config{
 		Certificates: []tls.Certificate{cert},
 		MinVersion:   tls.VersionTLS12,
 	})
+}
+
+func startTLSHandshakeServerWithConfig(t *testing.T, config *tls.Config) (string, func()) {
+	t.Helper()
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", config)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}

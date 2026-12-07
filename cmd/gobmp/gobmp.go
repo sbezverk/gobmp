@@ -30,6 +30,8 @@ var (
 	kafkaSkipTopicCreation string
 	kafkaTLS               bool
 	kafkaCA                string
+	kafkaClientCert        string
+	kafkaClientKey         string
 	natsSrv                string
 	splitAF                string
 	dump                   string
@@ -55,6 +57,8 @@ func init() {
 	flag.StringVar(&kafkaSkipTopicCreation, "kafka-skip-topic-creation", "false", "When \"true\", skip Kafka Admin API topic creation on startup. Use with Kafka 4.0+ environments that reject CreateTopics, or clusters where the client lacks CreateTopics permission; pre-create topics before starting gobmp.")
 	flag.BoolVar(&kafkaTLS, "kafka-tls", false, "Use TLS when connecting to the Kafka broker. Required by brokers exposing a TLS-only listener (commonly :9094).")
 	flag.StringVar(&kafkaCA, "kafka-ca", "", "Path to a PEM CA bundle used to verify the Kafka broker certificate. Empty uses the system trust store. Only used with -kafka-tls.")
+	flag.StringVar(&kafkaClientCert, "kafka-client-cert", "", "Path to a PEM-encoded client certificate for Kafka Mutual TLS authentication. Only used with -kafka-tls.")
+	flag.StringVar(&kafkaClientKey, "kafka-client-key", "", "Path to the private key corresponding to the Kafka client certificate. Only used with -kafka-tls.")
 	flag.StringVar(&natsSrv, "nats-server", "", "URL to access NATS server")
 	flag.StringVar(&splitAF, "split-af", "true", "When set \"true\" ipv4 and ipv6 will be published in separate topics. if set \"false\" the same topic will be used for both address families.")
 	flag.IntVar(&perfPort, "performance-port", 0, "port used for performance debugging")
@@ -142,6 +146,8 @@ func main() {
 			SkipTopicCreation:    cfg.KafkaConfig.SkipTopicCreation,
 			TLS:                  cfg.KafkaConfig.KafkaTLS,
 			CAFile:               cfg.KafkaConfig.KafkaCA,
+			ClientCert:           strings.TrimSpace(cfg.KafkaConfig.KafkaClientCert),
+			ClientKey:            strings.TrimSpace(cfg.KafkaConfig.KafkaClientKey),
 		}
 		cfg.Publisher, err = kafka.NewKafkaPublisher(kConfig)
 		if err != nil {
@@ -299,6 +305,16 @@ func applyConfigOverrides(cfg *config.Config, fs *flag.FlagSet) error {
 				cfg.KafkaConfig = defaultKafkaConfig()
 			}
 			cfg.KafkaConfig.KafkaCA = kafkaCA
+		case "kafka-client-cert":
+			if cfg.KafkaConfig == nil {
+				cfg.KafkaConfig = defaultKafkaConfig()
+			}
+			cfg.KafkaConfig.KafkaClientCert = kafkaClientCert
+		case "kafka-client-key":
+			if cfg.KafkaConfig == nil {
+				cfg.KafkaConfig = defaultKafkaConfig()
+			}
+			cfg.KafkaConfig.KafkaClientKey = kafkaClientKey
 		case "bmp-raw":
 			if cfg.KafkaConfig == nil {
 				cfg.KafkaConfig = defaultKafkaConfig()

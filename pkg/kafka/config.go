@@ -20,4 +20,8 @@ type Config struct {
 	// certificate. Empty means the host's system trust store. Only consulted
 	// when TLS is set.
 	CAFile string
+	// KafkaClientCert is an optional PEM-encoded client certificate for Mutual TLS authentication.
+	ClientCert string
+	// KafkaClientKey is the private key corresponding to KafkaClientCert.
+	ClientKey string
 }
