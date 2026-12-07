@@ -152,16 +152,7 @@ func main() {
 		if cfg.KafkaConfig == nil {
 			cfg.KafkaConfig = &config.KafkaConfig{}
 		}
-		kConfig := &kafka.Config{
-			ServerAddress:        cfg.KafkaConfig.KafkaSrv,
-			TopicRetentionTimeMs: strconv.Itoa(cfg.KafkaConfig.KafkaTpRetnTimeMs),
-			TopicPrefix:          cfg.KafkaConfig.KafkaTopicPrefix,
-			SkipTopicCreation:    cfg.KafkaConfig.SkipTopicCreation,
-			TLS:                  cfg.KafkaConfig.KafkaTLS,
-			CAFile:               cfg.KafkaConfig.KafkaCA,
-			ClientCert:           strings.TrimSpace(cfg.KafkaConfig.KafkaClientCert),
-			ClientKey:            strings.TrimSpace(cfg.KafkaConfig.KafkaClientKey),
-		}
+		kConfig := toKafkaPublisherConfig(cfg.KafkaConfig)
 		cfg.Publisher, err = kafka.NewKafkaPublisher(kConfig)
 		if err != nil {
 			fatal("failed to initialize Kafka publisher with error: %+v", err)
@@ -190,6 +181,19 @@ func main() {
 func defaultKafkaConfig() *config.KafkaConfig {
 	v, _ := strconv.Atoi(defaultKafkaTpRetnTimeMs)
 	return &config.KafkaConfig{KafkaTpRetnTimeMs: v}
+}
+
+func toKafkaPublisherConfig(c *config.KafkaConfig) *kafka.Config {
+	return &kafka.Config{
+		ServerAddress:        c.KafkaSrv,
+		TopicRetentionTimeMs: strconv.Itoa(c.KafkaTpRetnTimeMs),
+		TopicPrefix:          c.KafkaTopicPrefix,
+		SkipTopicCreation:    c.SkipTopicCreation,
+		TLS:                  c.KafkaTLS,
+		CAFile:               c.KafkaCA,
+		ClientCert:           strings.TrimSpace(c.KafkaClientCert),
+		ClientKey:            strings.TrimSpace(c.KafkaClientKey),
+	}
 }
 
 // defaultNATSConfig returns a NATSConfig pre-populated with the

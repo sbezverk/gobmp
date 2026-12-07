@@ -318,6 +318,7 @@ func TestValidatorClientCertificatePair(t *testing.T) {
 		{name: "certificate without key", tls: true, cert: "client.pem", wantError: true},
 		{name: "key without certificate", tls: true, key: "client-key.pem", wantError: true},
 		{name: "client identity requires TLS", cert: "client.pem", key: "client-key.pem", wantError: true},
+		{name: "client key requires TLS", key: "client-key.pem", wantError: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

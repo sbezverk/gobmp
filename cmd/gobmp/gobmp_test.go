@@ -752,6 +752,70 @@ func TestApplyConfigOverrides_KafkaClientCertificate(t *testing.T) {
 	}
 }
 
+func TestApplyConfigOverrides_KafkaClientCertificateInitializesConfig(t *testing.T) {
+	tests := []struct {
+		name     string
+		flag     string
+		value    string
+		wantCert string
+		wantKey  string
+	}{
+		{name: "certificate flag", flag: "kafka-client-cert", value: "/etc/gobmp/client.pem", wantCert: "/etc/gobmp/client.pem"},
+		{name: "key flag", flag: "kafka-client-key", value: "/etc/gobmp/client-key.pem", wantKey: "/etc/gobmp/client-key.pem"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fs := newTestFlagSet()
+			if err := fs.Set(tt.flag, tt.value); err != nil {
+				t.Fatalf("set %s: %v", tt.flag, err)
+			}
+			cfg := &config.Config{}
+			if err := applyConfigOverrides(cfg, fs); err != nil {
+				t.Fatalf("applyConfigOverrides: %v", err)
+			}
+			if cfg.KafkaConfig == nil {
+				t.Fatal("KafkaConfig is nil, want lazy initialization")
+			}
+			if cfg.KafkaConfig.KafkaClientCert != tt.wantCert {
+				t.Errorf("KafkaClientCert = %q, want %q", cfg.KafkaConfig.KafkaClientCert, tt.wantCert)
+			}
+			if cfg.KafkaConfig.KafkaClientKey != tt.wantKey {
+				t.Errorf("KafkaClientKey = %q, want %q", cfg.KafkaConfig.KafkaClientKey, tt.wantKey)
+			}
+		})
+	}
+}
+
+func TestToKafkaPublisherConfig(t *testing.T) {
+	kafkaConfig := &config.KafkaConfig{
+		KafkaSrv:          "kafka.example:9094",
+		KafkaTpRetnTimeMs: 1200,
+		KafkaTopicPrefix:  "prod",
+		SkipTopicCreation: true,
+		KafkaTLS:          true,
+		KafkaCA:           "/etc/gobmp/broker-ca.pem",
+		KafkaClientCert:   " /etc/gobmp/client.pem ",
+		KafkaClientKey:    " /etc/gobmp/client-key.pem ",
+	}
+
+	got := toKafkaPublisherConfig(kafkaConfig)
+	if got.ServerAddress != kafkaConfig.KafkaSrv {
+		t.Errorf("ServerAddress = %q, want %q", got.ServerAddress, kafkaConfig.KafkaSrv)
+	}
+	if got.TopicRetentionTimeMs != "1200" {
+		t.Errorf("TopicRetentionTimeMs = %q, want %q", got.TopicRetentionTimeMs, "1200")
+	}
+	if got.TopicPrefix != kafkaConfig.KafkaTopicPrefix || !got.SkipTopicCreation || !got.TLS {
+		t.Errorf("Kafka publisher options were not copied: %+v", got)
+	}
+	if got.CAFile != kafkaConfig.KafkaCA {
+		t.Errorf("CAFile = %q, want %q", got.CAFile, kafkaConfig.KafkaCA)
+	}
+	if got.ClientCert != "/etc/gobmp/client.pem" || got.ClientKey != "/etc/gobmp/client-key.pem" {
+		t.Errorf("client paths were not trimmed: cert=%q key=%q", got.ClientCert, got.ClientKey)
+	}
+}
+
 // TestApplyConfigOverrides_KafkaTLSWithoutCA covers the common deployment where
 // the broker certificate chains to a CA already in the host trust store, so no
 // CA file is supplied.
