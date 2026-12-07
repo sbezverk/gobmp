@@ -13,6 +13,14 @@ import (
 // labelIndexLength is the Label-Index TLV Length (RFC 8669 §3.1).
 const labelIndexLength = 7
 
+// Originator SRGB TLV value sizes (RFC 8669 §3.2): Flags, one SRGB entry, and
+// the shortest valid value, Flags plus one entry.
+const (
+	srgbFlagsLength = 2
+	srgbEntryLength = 6
+	srgbMinLength   = srgbFlagsLength + srgbEntryLength
+)
+
 // LabelIndexTLV defines Label index TLV
 // https://tools.ietf.org/html/rfc8669#section-3.1
 type LabelIndexTLV struct {
@@ -51,8 +59,8 @@ func (p *PSid) IsEmpty() bool {
 	return p.LabelIndex == nil && p.OriginatorSRGB == nil && p.SRv6L3Service == nil && p.SRv6L2Service == nil
 }
 
-// ErrSRv6ServiceMalformed marks a malformed SRv6 L3 or L2 Service TLV, which
-// requires treat-as-withdraw (RFC 9252 §7).
+// ErrSRv6ServiceMalformed marks a malformed SRv6 L3 or L2 Service TLV
+// (RFC 9252 §7).
 var ErrSRv6ServiceMalformed = errors.New("malformed SRv6 Service TLV")
 
 // ErrTLVLength marks a Label-Index or Originator SRGB TLV of an invalid length,
@@ -79,6 +87,11 @@ func UnmarshalBGPAttrPrefixSID(b []byte) (*PSid, error) {
 	// goes on to the remaining TLVs.
 	var lengthErr error
 	l2Seen := false
+	// RFC 8669 §6: "if a recognized TLV appears more than once ... all the
+	// occurrences of the TLV other than the first one SHALL be discarded".
+	// The first occurrence counts even when its length is invalid: §6 discards
+	// every other occurrence regardless, so a later one never replaces it.
+	labelIndexSeen, srgbSeen := false, false
 	for p := 0; p < len(b); {
 		if p+3 > len(b) {
 			err := fmt.Errorf("prefix SID truncated at offset %d: need at least 3 bytes for TLV header, have %d", p, len(b)-p)
@@ -95,6 +108,11 @@ func UnmarshalBGPAttrPrefixSID(b []byte) (*PSid, error) {
 			if p+int(length) > len(b) {
 				return nil, fmt.Errorf("prefix SID label index TLV truncated at offset %d: need %d bytes, have %d", p, length, len(b)-p)
 			}
+			if labelIndexSeen {
+				p += int(length)
+				continue
+			}
+			labelIndexSeen = true
 			// RFC 8669 §3.1 fixes the length.
 			if length != labelIndexLength {
 				lengthErr = errors.Join(lengthErr,
@@ -118,9 +136,16 @@ func UnmarshalBGPAttrPrefixSID(b []byte) (*PSid, error) {
 			if p+int(length) > len(b) {
 				return nil, fmt.Errorf("prefix SID originator SRGB value truncated at offset %d: need %d bytes, have %d", p, length, len(b)-p)
 			}
-			if length < 2 {
+			if srgbSeen {
+				p += int(length)
+				continue
+			}
+			srgbSeen = true
+			// RFC 8669 §3.2: "Length: The total length in octets of the value
+			// portion of the TLV: 2 + (non-zero multiple of 6)."
+			if length < srgbMinLength || (length-srgbFlagsLength)%srgbEntryLength != 0 {
 				lengthErr = errors.Join(lengthErr,
-					fmt.Errorf("prefix SID originator SRGB length too short: need at least 2 bytes for Flags, have %d", length))
+					fmt.Errorf("prefix SID originator SRGB TLV length %d, want 2 plus a non-zero multiple of 6", length))
 				p += int(length)
 				continue
 			}
@@ -130,8 +155,7 @@ func UnmarshalBGPAttrPrefixSID(b []byte) (*PSid, error) {
 			psid.OriginatorSRGB.Flags = binary.BigEndian.Uint16(b[p : p+2])
 			p += 2
 			psid.OriginatorSRGB.SRGB = make([]SRGB, 0)
-			srgbBytes := int(psid.OriginatorSRGB.Length - 2)
-			srgbCount := srgbBytes / 6
+			srgbCount := int(length-srgbFlagsLength) / srgbEntryLength
 			for i := 0; i < srgbCount; i++ {
 				srgb := SRGB{}
 				t := make([]byte, 4)
@@ -144,8 +168,6 @@ func UnmarshalBGPAttrPrefixSID(b []byte) (*PSid, error) {
 				p += 3
 				psid.OriginatorSRGB.SRGB = append(psid.OriginatorSRGB.SRGB, srgb)
 			}
-			// Skip any trailing bytes not forming a complete SRGB entry
-			p += srgbBytes - srgbCount*6
 		case 5, 6:
 			isL2, name := b[p] == 6, "L3"
 			if isL2 {

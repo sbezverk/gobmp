@@ -40,6 +40,7 @@ const (
 	endOfRIBMessageTopic   = "gobmp.parsed.end_of_rib"
 	statsMessageTopic      = "gobmp.parsed.statistics"
 	routeMirrorErrorTopic  = "gobmp.parsed.route_mirror_error"
+	attributeErrorTopic    = "gobmp.parsed.attribute_error"
 	rawMessageTopic        = "gobmp.raw"
 	parsedWildcardSubject  = "gobmp.parsed.*"
 )
@@ -231,6 +232,8 @@ func topicForMessage(t int) (string, bool) {
 		return statsMessageTopic, true
 	case bmp.RouteMirrorErrorMsg:
 		return routeMirrorErrorTopic, true
+	case bmp.AttributeErrorMsg:
+		return attributeErrorTopic, true
 	case bmp.BMPRawMsg:
 		return rawMessageTopic, true
 	}

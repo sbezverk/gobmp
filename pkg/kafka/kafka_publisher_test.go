@@ -1,6 +1,7 @@
 package kafka
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -175,50 +176,87 @@ func newPublisherDenyingTopic(t *testing.T, denied string) (publisherStopper, er
 // publisherStopper is the part of the publisher the tests need.
 type publisherStopper interface{ Stop() }
 
-func TestNewKafkaPublisher_RouteMirrorErrorTopicDeniedStillStarts(t *testing.T) {
-	pub, err := newPublisherDenyingTopic(t, RouteMirrorErrorMessageTopic)
-	if err != nil {
-		t.Fatalf("NewKafkaPublisher with the route mirror error topic denied: %v", err)
-	}
-	defer pub.Stop()
+// optionalMessageTypes maps each optional topic to the message type it carries.
+var optionalMessageTypes = map[string]int{
+	RouteMirrorErrorMessageTopic: bmp.RouteMirrorErrorMsg,
+	AttributeErrorMessageTopic:   bmp.AttributeErrorMsg,
+}
 
-	p, ok := pub.(*publisher)
-	if !ok {
-		t.Fatalf("publisher type = %T, want *publisher", pub)
-	}
-	input := make(chan *sarama.ProducerMessage, 4)
+// publishedTopics publishes one message of every optional type, then one route
+// message, and returns the topics which reached the producer, in order.
+func publishedTopics(t *testing.T, p *publisher) []string {
+	t.Helper()
+	input := make(chan *sarama.ProducerMessage, 8)
 	p.producer = inputOnlyProducer{input: input}
-
-	for range 3 {
-		if err := p.PublishMessage(bmp.RouteMirrorErrorMsg, []byte("k"), []byte("v")); err != nil {
-			t.Fatalf("PublishMessage route mirror error: %v", err)
+	// Publish each optional type twice to show the drop is repeatable.
+	for range 2 {
+		for _, topic := range optionalTopics {
+			if err := p.PublishMessage(optionalMessageTypes[topic], []byte("k"), []byte("v")); err != nil {
+				t.Fatalf("PublishMessage for %s: %v", topic, err)
+			}
 		}
-	}
-	if got := len(input); got != 0 {
-		t.Errorf("messages sent for the unavailable topic = %d, want 0", got)
 	}
 	if err := p.PublishMessage(bmp.PeerStateChangeMsg, []byte("k"), []byte("v")); err != nil {
 		t.Fatalf("PublishMessage peer: %v", err)
 	}
-	if got := len(input); got != 1 {
-		t.Fatalf("messages sent for a route topic = %d, want 1", got)
+	close(input)
+	var topics []string
+	for msg := range input {
+		topics = append(topics, msg.Topic)
 	}
-	if topic := (<-input).Topic; topic != PeerTopic {
-		t.Errorf("route message topic = %q, want %q", topic, PeerTopic)
+	return topics
+}
+
+func TestOptionalTopicsAreTheDiagnosticTopics(t *testing.T) {
+	want := []string{"gobmp.parsed.route_mirror_error", "gobmp.parsed.attribute_error"}
+	if !slices.Equal(optionalTopics, want) {
+		t.Errorf("optionalTopics = %v, want %v", optionalTopics, want)
 	}
 }
 
-// TestNewKafkaPublisher_SkipTopicCreationRouteMirrorErrorTopic checks that with
-// topic creation skipped, only the route mirror error topic is looked up, and
-// its messages are dropped when the broker does not list it.
-func TestNewKafkaPublisher_SkipTopicCreationRouteMirrorErrorTopic(t *testing.T) {
+func TestNewKafkaPublisher_OptionalTopicDeniedStillStarts(t *testing.T) {
+	for _, denied := range optionalTopics {
+		t.Run("a denied "+denied+" is dropped and the others are published", func(t *testing.T) {
+			pub, err := newPublisherDenyingTopic(t, denied)
+			if err != nil {
+				t.Fatalf("NewKafkaPublisher with %s denied: %v", denied, err)
+			}
+			defer pub.Stop()
+			p, ok := pub.(*publisher)
+			if !ok {
+				t.Fatalf("publisher type = %T, want *publisher", pub)
+			}
+
+			got := publishedTopics(t, p)
+
+			var want []string
+			for range 2 {
+				for _, topic := range optionalTopics {
+					if topic != denied {
+						want = append(want, topic)
+					}
+				}
+			}
+			want = append(want, PeerTopic)
+			if !slices.Equal(got, want) {
+				t.Errorf("published topics = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestNewKafkaPublisher_SkipTopicCreationOptionalTopics checks that with topic
+// creation skipped, only the optional topics are looked up, and the messages of
+// each one the broker does not list are dropped.
+func TestNewKafkaPublisher_SkipTopicCreationOptionalTopics(t *testing.T) {
 	tests := []struct {
-		name        string
-		listed      bool
-		wantMirrors int
+		name   string
+		listed []string
 	}{
-		{name: "topic missing drops route mirror errors", listed: false, wantMirrors: 0},
-		{name: "topic present sends route mirror errors", listed: true, wantMirrors: 1},
+		{name: "both topics missing drops both", listed: nil},
+		{name: "only the route mirror error topic missing drops only it", listed: []string{AttributeErrorMessageTopic}},
+		{name: "only the attribute error topic missing drops only it", listed: []string{RouteMirrorErrorMessageTopic}},
+		{name: "both topics present drops nothing", listed: optionalTopics},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -226,8 +264,8 @@ func TestNewKafkaPublisher_SkipTopicCreationRouteMirrorErrorTopic(t *testing.T) 
 			defer mb.Close()
 			metadata := sarama.NewMockMetadataResponse(t).SetBroker(mb.Addr(), mb.BrokerID()).
 				SetLeader(PeerTopic, 0, mb.BrokerID())
-			if tt.listed {
-				metadata.SetLeader(RouteMirrorErrorMessageTopic, 0, mb.BrokerID())
+			for _, topic := range tt.listed {
+				metadata.SetLeader(topic, 0, mb.BrokerID())
 			}
 			mb.SetHandlerByMap(map[string]sarama.MockResponse{
 				"ApiVersionsRequest": sarama.NewMockApiVersionsResponse(t),
@@ -240,21 +278,20 @@ func TestNewKafkaPublisher_SkipTopicCreationRouteMirrorErrorTopic(t *testing.T) 
 				t.Fatalf("NewKafkaPublisher with SkipTopicCreation=true: %v", err)
 			}
 			defer pub.Stop()
-			p := pub.(*publisher)
-			input := make(chan *sarama.ProducerMessage, 4)
-			p.producer = inputOnlyProducer{input: input}
 
-			if err := p.PublishMessage(bmp.RouteMirrorErrorMsg, []byte("k"), []byte("v")); err != nil {
-				t.Fatalf("PublishMessage route mirror error: %v", err)
+			got := publishedTopics(t, pub.(*publisher))
+
+			var want []string
+			for range 2 {
+				for _, topic := range optionalTopics {
+					if slices.Contains(tt.listed, topic) {
+						want = append(want, topic)
+					}
+				}
 			}
-			if got := len(input); got != tt.wantMirrors {
-				t.Errorf("route mirror error messages sent = %d, want %d", got, tt.wantMirrors)
-			}
-			if err := p.PublishMessage(bmp.PeerStateChangeMsg, []byte("k"), []byte("v")); err != nil {
-				t.Fatalf("PublishMessage peer: %v", err)
-			}
-			if got := len(input); got != tt.wantMirrors+1 {
-				t.Errorf("messages sent after a route topic publish = %d, want %d", got, tt.wantMirrors+1)
+			want = append(want, PeerTopic)
+			if !slices.Equal(got, want) {
+				t.Errorf("published topics = %v, want %v", got, want)
 			}
 		})
 	}

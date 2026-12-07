@@ -231,15 +231,15 @@ func TestUnmarshalBGPAttrPrefixSIDTellsSRv6ServiceErrorsApart(t *testing.T) {
 		{name: "a Label-Index of length eight", input: longLabelIndex, wantLengthErr: true,
 			wantErr: "label index TLV length 8"},
 		{name: "an Originator SRGB of length one", input: shortSRGB, wantLengthErr: true,
-			wantErr: "originator SRGB length too short"},
+			wantErr: "originator SRGB TLV length 1"},
 		{name: "a Label-Index of length six before a valid L3 TLV",
 			input: slices.Concat(shortLabelIndex, firstL3ServiceTLV), wantLengthErr: true,
 			wantErr: "label index TLV length 6", want: l3Only},
 		{name: "a short Originator SRGB after a Label-Index", input: slices.Concat(labelIndex, shortSRGB),
-			wantLengthErr: true, wantErr: "originator SRGB length too short",
+			wantLengthErr: true, wantErr: "originator SRGB TLV length 1",
 			want: &PSid{LabelIndex: &LabelIndexTLV{Type: 1, Length: 7, LabelIndex: 164}}},
 		{name: "each of two bad TLVs", input: slices.Concat(shortLabelIndex, shortSRGB), wantLengthErr: true,
-			wantErr: "length 6, want 7\nprefix SID originator SRGB length too short"},
+			wantErr: "length 6, want 7\nprefix SID originator SRGB TLV length 1"},
 		{name: "a TLV running past the end after a Label-Index of length six",
 			input: slices.Concat(shortLabelIndex, overrun), wantErr: "unknown TLV value truncated"},
 		{name: "a malformed L3 TLV after a Label-Index of length six",
@@ -313,7 +313,7 @@ func TestUnmarshalBGPAttrPrefixSID_Bounds(t *testing.T) {
 		{name: "type 1 truncated value", input: []byte{0x01, 0x00, 0x07, 0x00, 0x00}},
 		// Type 3: need 3+ bytes to enter switch, then p++ leaves insufficient for 4-byte read
 		{name: "type 3 truncated header", input: []byte{0x03, 0x00, 0x04}},
-		// Type 3: valid header but SRGB Length < 2
+		// Type 3: valid header but SRGB Length 1 (not 2 + 6k)
 		{name: "type 3 length too short", input: []byte{0x03, 0x00, 0x01, 0x00, 0x00}},
 		// Type 3: Length=8 implies 1 SRGB entry (6 bytes) but buffer too short
 		{name: "type 3 truncated srgb value", input: []byte{0x03, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00}},

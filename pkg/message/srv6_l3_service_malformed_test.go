@@ -1,6 +1,7 @@
 package message
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -37,6 +38,14 @@ func srv6InfoSubTLV(value []byte) []byte {
 // carries two routes, and returns the published messages of type msgType.
 func srv6Payloads(t *testing.T, msgType int, attrs [][]byte) [][]byte {
 	t.Helper()
+	payloads, _ := srv6Publication(t, msgType, attrs)
+	return payloads
+}
+
+// srv6Publication is srv6Payloads which also returns the attribute error
+// diagnostics published beside the routes.
+func srv6Publication(t *testing.T, msgType int, attrs [][]byte) (payloads, diagnostics [][]byte) {
+	t.Helper()
 	ph := benchPeerHeader()
 	pub := &recordingPublisher{}
 	p := NewProducer(pub, true).(*producer)
@@ -44,8 +53,11 @@ func srv6Payloads(t *testing.T, msgType int, attrs [][]byte) [][]byte {
 	n := len(pub.msgs)
 	p.producingWorker(routeMonitor(t, ph, afiBenchCase{name: t.Name(), update: benchUpdate(attrs, nil)}))
 
-	var payloads [][]byte
 	for _, m := range pub.msgs[n:] {
+		if m.msgType == bmp.AttributeErrorMsg {
+			diagnostics = append(diagnostics, m.payload)
+			continue
+		}
 		if m.msgType != msgType {
 			t.Fatalf("producingWorker(%x) message type = %d, want %d", attrs, m.msgType, msgType)
 		}
@@ -54,7 +66,7 @@ func srv6Payloads(t *testing.T, msgType int, attrs [][]byte) [][]byte {
 	if len(payloads) != 2 {
 		t.Fatalf("producingWorker(%x) = %d routes, want 2", attrs, len(payloads))
 	}
-	return payloads
+	return payloads, diagnostics
 }
 
 // srv6VPNMsgTypes maps an AFI to the topic of its VPN routes.
@@ -75,6 +87,14 @@ func srv6VPNPrefix(afi uint16, label []byte) func(int) []byte {
 // attribute value psid and returns the published messages.
 func srv6VPNPayloads(t *testing.T, afi uint16, psid []byte, withdraw bool) [][]byte {
 	t.Helper()
+	payloads, _ := srv6VPNPublication(t, afi, psid, withdraw)
+	return payloads
+}
+
+// srv6VPNPublication is srv6VPNPayloads which also returns the attribute error
+// diagnostics.
+func srv6VPNPublication(t *testing.T, afi uint16, psid []byte, withdraw bool) (payloads, diagnostics [][]byte) {
+	t.Helper()
 	var attrs [][]byte
 	if withdraw {
 		nlri := benchRepeat(2, srv6VPNPrefix(afi, []byte{0x80, 0x00, 0x00}))
@@ -83,7 +103,7 @@ func srv6VPNPayloads(t *testing.T, afi uint16, psid []byte, withdraw bool) [][]b
 		nlri := benchRepeat(2, srv6VPNPrefix(afi, []byte{0x00, 0x10, 0x01}))
 		attrs = append(benchCommonAttrs(nil), benchMPReach(afi, 128, benchVPNNH6, nlri))
 	}
-	return srv6Payloads(t, srv6VPNMsgTypes[afi], append(attrs, benchPathAttr(benchOptionalTra, 40, psid)))
+	return srv6Publication(t, srv6VPNMsgTypes[afi], append(attrs, benchPathAttr(benchOptionalTra, 40, psid)))
 }
 
 // srv6Route is the part of a published route these tests assert.
@@ -107,8 +127,11 @@ func decodeSRv6Route(t *testing.T, payload []byte) srv6Route {
 	return r
 }
 
-// RFC 9252 §7: a malformed SRv6 Service TLV withdraws every route of the UPDATE.
-func TestMalformedSRv6ServiceTLVWithdrawsVPNRoutes(t *testing.T) {
+// A malformed SRv6 Service TLV (RFC 9252 §7) leaves the operation of every route
+// as BMP conveyed it: gobmp is a monitor, and treat-as-withdraw is the action of
+// the receiving router (RFC 7606 §2, RFC 7854 §5). The Prefix-SID is dropped and
+// one diagnostic reports the error.
+func TestMalformedSRv6ServiceTLVKeepsTheOperationOfVPNRoutes(t *testing.T) {
 	wantPrefixes := map[uint16][]string{1: {"10.0.0.0", "10.0.1.0"}, 2: {"2001:db8::", "2001:db8:1::"}}
 	wantLengths := map[uint16]int32{1: 24, 2: 48}
 	withTail := func(tail ...[]byte) []byte { return slices.Concat(append([][]byte{srv6InfoFixed()}, tail...)...) }
@@ -179,25 +202,28 @@ func TestMalformedSRv6ServiceTLVWithdrawsVPNRoutes(t *testing.T) {
 		for _, tt := range tests {
 			for _, afi := range []uint16{1, 2} {
 				for _, withdraw := range []bool{false, true} {
-					name := fmt.Sprintf("%s in an %s Service TLV withdraws AFI %d routes", tt.name, service.name, afi)
+					name := fmt.Sprintf("%s in an %s Service TLV keeps AFI %d routes added", tt.name, service.name, afi)
+					wantAction := "add"
 					if withdraw {
-						name += " already in MP_UNREACH_NLRI"
+						name = fmt.Sprintf("%s in an %s Service TLV keeps AFI %d routes withdrawn", tt.name, service.name, afi)
+						wantAction = "del"
 					}
 					t.Run(name, func(t *testing.T) {
 						added := srv6VPNPayloads(t, afi, srv6PrefixSIDValue(next), false)
-						for i, payload := range srv6VPNPayloads(t, afi, tt.psid, withdraw) {
+						payloads, diagnostics := srv6VPNPublication(t, afi, tt.psid, withdraw)
+						if len(diagnostics) != 1 {
+							t.Errorf("producingWorker(%x) published %d attribute errors, want 1", tt.psid, len(diagnostics))
+						}
+						for i, payload := range payloads {
 							got := decodeSRv6Route(t, payload)
 							wantHash := decodeSRv6Route(t, added[i]).Hash
-							if got.Action != "del" || got.IsEOR || got.Hash == "" || got.Hash != wantHash {
-								t.Errorf("producingWorker(%x) action, is_eor, hash = %q, %t, %q, want \"del\", false, %q",
-									tt.psid, got.Action, got.IsEOR, got.Hash, wantHash)
+							if got.Action != wantAction || got.IsEOR || got.Hash == "" || got.Hash != wantHash {
+								t.Errorf("producingWorker(%x) action, is_eor, hash = %q, %t, %q, want %q, false, %q",
+									tt.psid, got.Action, got.IsEOR, got.Hash, wantAction, wantHash)
 							}
 							if got.Prefix != wantPrefixes[afi][i] || got.PrefixLen != wantLengths[afi] || got.VPNRD != "65001:1" {
 								t.Errorf("producingWorker(%x) route = %s/%d RD %s, want %s/%d RD 65001:1",
 									tt.psid, got.Prefix, got.PrefixLen, got.VPNRD, wantPrefixes[afi][i], wantLengths[afi])
-							}
-							if got.BaseAttrs["srv6_service_malformed"] != true {
-								t.Errorf("producingWorker(%x) base_attrs = %v, want srv6_service_malformed true", tt.psid, got.BaseAttrs)
 							}
 							if got.PrefixSID != nil || got.BaseAttrs["prefix_sid"] != nil {
 								t.Errorf("producingWorker(%x) prefix_sid = %v and %v, want none",
@@ -215,11 +241,9 @@ func TestMalformedSRv6ServiceTLVWithdrawsVPNRoutes(t *testing.T) {
 // (RFC 8277 §2.4), as benchLUPrefix announces them.
 var srv6LUWithdrawal = []byte{56, 0x80, 0, 0, 10, 255, 0, 0, 56, 0x80, 0, 0, 10, 255, 0, 1}
 
-// A malformed SRv6 Service TLV calls for treat-as-withdraw (RFC 9252 §7) and,
-// on labeled unicast, for attribute discard (RFC 8669 §6). The Prefix-SID is
-// dropped and the stronger action applies, as RFC 7606 §3(h) rules when multiple
-// attribute errors ask for different ones.
-func TestMalformedSRv6ServiceTLVWithdrawsLabeledUnicastRoutes(t *testing.T) {
+// A malformed SRv6 Service TLV on labeled unicast discards the whole Prefix-SID,
+// bgp_prefix_sid included (RFC 8669 §6), and is reported once. The routes keep the operation BMP conveyed.
+func TestMalformedSRv6ServiceTLVKeepsTheOperationOfLabeledUnicastRoutes(t *testing.T) {
 	bad := srv6PrefixSIDValue(srv6InfoSubTLV(srv6InfoFixed()[:20]))
 	shortLabelIndex := []byte{0x01, 0x00, 0x06, 0, 0, 0, 0, 0, 0}
 	reach := append(benchCommonAttrs(nil), benchMPReach(1, 4, benchV4NH, benchRepeat(2, benchLUPrefix)))
@@ -229,29 +253,29 @@ func TestMalformedSRv6ServiceTLVWithdrawsLabeledUnicastRoutes(t *testing.T) {
 		name   string
 		attrs  [][]byte
 		psid   []byte
-		legacy bool // bgp_prefix_sid is published
+		action string
 	}{
-		{"an announcement is withdrawn", reach, bad, true},
-		{"a withdrawal stays a withdrawal", unreach, bad, true},
-		{"an announcement is withdrawn after a bad Label-Index", reach, slices.Concat(shortLabelIndex, bad), false},
-		{"an announcement is withdrawn before a bad Label-Index", reach, slices.Concat(bad, shortLabelIndex), false},
+		{"an announcement stays an announcement", reach, bad, "add"},
+		{"a withdrawal stays a withdrawal", unreach, bad, "del"},
+		{"an announcement stays one after a bad Label-Index", reach, slices.Concat(shortLabelIndex, bad), "add"},
+		{"an announcement stays one before a bad Label-Index", reach, slices.Concat(bad, shortLabelIndex), "add"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			psid := tt.psid
 			attrs := append(slices.Clone(tt.attrs), benchPathAttr(benchOptionalTra, 40, psid))
-			for i, payload := range srv6Payloads(t, bmp.UnicastPrefixV4Msg, attrs) {
+			payloads, diagnostics := srv6Publication(t, bmp.UnicastPrefixV4Msg, attrs)
+			if len(diagnostics) != 1 {
+				t.Errorf("producingWorker(%x) published %d attribute errors, want 1", psid, len(diagnostics))
+			}
+			for i, payload := range payloads {
 				got := decodeSRv6Route(t, payload)
 				want := []string{"10.255.0.0", "10.255.0.1"}[i]
-				if got.Action != "del" || got.Prefix != want || got.PrefixLen != 32 {
-					t.Errorf("producingWorker(%x) = %s %s/%d, want del %s/32", psid, got.Action, got.Prefix, got.PrefixLen, want)
+				if got.Action != tt.action || got.Prefix != want || got.PrefixLen != 32 {
+					t.Errorf("producingWorker(%x) = %s %s/%d, want %s %s/32", psid, got.Action, got.Prefix, got.PrefixLen, tt.action, want)
 				}
-				if got.PrefixSID != nil || got.BaseAttrs["prefix_sid"] != nil {
-					t.Errorf("producingWorker(%x) prefix_sid = %v and %v, want none", psid, got.PrefixSID, got.BaseAttrs["prefix_sid"])
-				}
-				if got.BaseAttrs["srv6_service_malformed"] != true || (got.BaseAttrs["bgp_prefix_sid"] != nil) != tt.legacy {
-					t.Errorf("producingWorker(%x) base_attrs = %v, want srv6_service_malformed and bgp_prefix_sid published %t",
-						psid, got.BaseAttrs, tt.legacy)
+				if got.PrefixSID != nil || got.BaseAttrs["prefix_sid"] != nil || got.BaseAttrs["bgp_prefix_sid"] != nil {
+					t.Errorf("producingWorker(%x) prefix_sid, base_attrs = %v, %v, want no view of the Prefix-SID", psid, got.PrefixSID, got.BaseAttrs)
 				}
 			}
 		})
@@ -298,9 +322,8 @@ func TestBadLabelIndexOrSRGBLengthDiscardsThePrefixSIDOfLabeledUnicastOnly(t *te
 				t.Helper()
 				for _, payload := range payloads {
 					got := decodeSRv6Route(t, payload)
-					if _, flagged := got.BaseAttrs["srv6_service_malformed"]; flagged || got.Action != "add" {
-						t.Errorf("producingWorker(%x) %s action = %q, base_attrs = %v, want add without srv6_service_malformed",
-							psid, family, got.Action, got.BaseAttrs)
+					if got.Action != "add" {
+						t.Errorf("producingWorker(%x) %s action = %q, want add", psid, family, got.Action)
 					}
 					gotBase, _ := got.BaseAttrs["prefix_sid"].(map[string]any)
 					if !reflect.DeepEqual(got.PrefixSID, root) || !reflect.DeepEqual(gotBase, base) {
@@ -334,9 +357,9 @@ func TestLabeledUnicastPrefixSIDDiscardLeavesOtherRoutesAlone(t *testing.T) {
 	body := benchUpdate(append(benchCommonAttrs(benchV4NH), benchMPReach(1, 4, benchV4NH, benchLUPrefix(0)),
 		benchPathAttr(benchOptionalTra, 40, psid)), benchV4Prefix(1))
 
-	msgs := srv6Publish(t, body)
-	if len(msgs) != 2 {
-		t.Fatalf("producingWorker(%x) published %d messages, want 2", body, len(msgs))
+	msgs, diagnostics, _ := splitAttributeErrors(t, srv6Publish(t, body))
+	if len(msgs) != 2 || len(diagnostics) != 1 {
+		t.Fatalf("producingWorker(%x) published %d routes, %d attribute errors, want 2, 1", body, len(msgs), len(diagnostics))
 	}
 	for i, wantSID := range []bool{false, true} { // labeled unicast, then legacy NLRI
 		got := decodeSRv6Route(t, msgs[i].payload)
@@ -415,9 +438,9 @@ func TestBadLabelIndexLeavesMUPDiscoveryRoutesAnnounced(t *testing.T) {
 		t.Run(tt.name+" is published with its SRv6 SID", func(t *testing.T) {
 			body := benchUpdate(append(benchCommonAttrs(nil), benchMPReach(1, 85, benchV4NH, tt.nlri),
 				benchPathAttr(benchOptionalTra, 40, psid)), nil)
-			msgs := srv6Publish(t, body)
-			if len(msgs) != 1 {
-				t.Fatalf("producingWorker(%x) published %d messages, want 1", body, len(msgs))
+			msgs, diagnostics, _ := splitAttributeErrors(t, srv6Publish(t, body))
+			if len(msgs) != 1 || len(diagnostics) != 1 {
+				t.Fatalf("producingWorker(%x) published %d routes, %d attribute errors, want 1, 1", body, len(msgs), len(diagnostics))
 			}
 			got := decodeSRv6Route(t, msgs[0].payload)
 			if got.Action != "add" || got.PrefixSID["srv6_l3_service"] == nil || got.PrefixSID["label_index"] != nil {
@@ -466,11 +489,14 @@ func TestSRv6ServiceContentThatIsNotMalformedStaysAnnounced(t *testing.T) {
 		}
 		for _, tt := range tests {
 			t.Run(tt.name+" with "+service.name+" stays announced", func(t *testing.T) {
-				for _, payload := range srv6VPNPayloads(t, 1, tt.psid, false) {
+				payloads, diagnostics := srv6VPNPublication(t, 1, tt.psid, false)
+				if len(diagnostics) != 0 {
+					t.Errorf("producingWorker(%x) published %d attribute errors, want none", tt.psid, len(diagnostics))
+				}
+				for _, payload := range payloads {
 					got := decodeSRv6Route(t, payload)
-					if _, flagged := got.BaseAttrs["srv6_service_malformed"]; flagged || got.Action != "add" {
-						t.Errorf("producingWorker(%x) action = %q, base_attrs = %v, want add without srv6_service_malformed",
-							tt.psid, got.Action, got.BaseAttrs)
+					if got.Action != "add" {
+						t.Errorf("producingWorker(%x) action = %q, want add", tt.psid, got.Action)
 					}
 					if got.PrefixSID == nil || got.PrefixSID["srv6_l2_service"] != nil {
 						t.Errorf("producingWorker(%x) prefix_sid = %v, want one without L2 content", tt.psid, got.PrefixSID)
@@ -481,23 +507,25 @@ func TestSRv6ServiceContentThatIsNotMalformedStaysAnnounced(t *testing.T) {
 	}
 }
 
-// RFC 7606 §3(g): all but the first Prefix-SID attribute are discarded.
+// RFC 7606 §3(g): all but the first Prefix-SID attribute are discarded, so only
+// the first one is published or reported. The routes stay announced.
 func TestOnlyTheFirstPrefixSIDAttributeCounts(t *testing.T) {
 	second := srv6InfoFixed()
 	second[16] = 2 // SID 2001:db8:1:1::2
 	first := srv6PrefixSIDValue(srv6InfoSubTLV(srv6InfoFixed()))
 	other := srv6PrefixSIDValue(srv6InfoSubTLV(second))
 	bad := []byte{0x05, 0x00, 0x00}
+	overrun := []byte{0x09, 0x00, 0x04}
 	tests := []struct {
-		name      string
-		values    [][]byte
-		action    string
-		malformed any
-		sid       any
+		name        string
+		values      [][]byte
+		wantErrored []byte // attribute of the one diagnostic, none when nil
+		sid         any
 	}{
-		{"a valid attribute hides a later malformed one", [][]byte{first, bad}, "add", nil, "2001:db8:1:1::"},
-		{"a malformed attribute is not replaced by a later valid one", [][]byte{bad, first}, "del", true, nil},
-		{"the SID of the first valid attribute is published", [][]byte{first, other}, "add", nil, "2001:db8:1:1::"},
+		{"a valid attribute hides a later malformed one", [][]byte{first, bad}, nil, "2001:db8:1:1::"},
+		{"a malformed attribute is not replaced by a later valid one", [][]byte{bad, first}, bad, nil},
+		{"the SID of the first valid attribute is published", [][]byte{first, other}, nil, "2001:db8:1:1::"},
+		{"only the first of two malformed attributes is reported", [][]byte{bad, overrun}, bad, nil},
 	}
 	// sidOf returns the first SID of a published prefix_sid object.
 	sidOf := func(prefixSID any) any {
@@ -521,26 +549,40 @@ func TestOnlyTheFirstPrefixSIDAttributeCounts(t *testing.T) {
 			for _, value := range tt.values {
 				attrs = append(attrs, benchPathAttr(benchOptionalTra, 40, value))
 			}
-			for _, payload := range srv6Payloads(t, bmp.L3VPNV4Msg, attrs) {
+			payloads, diagnostics := srv6Publication(t, bmp.L3VPNV4Msg, attrs)
+			for _, payload := range payloads {
 				got := decodeSRv6Route(t, payload)
-				if got.Action != tt.action || got.BaseAttrs["srv6_service_malformed"] != tt.malformed {
-					t.Errorf("producingWorker(%x) action, srv6_service_malformed = %q, %v, want %q, %v",
-						tt.values, got.Action, got.BaseAttrs["srv6_service_malformed"], tt.action, tt.malformed)
+				if got.Action != "add" {
+					t.Errorf("producingWorker(%x) action = %q, want add", tt.values, got.Action)
 				}
 				if route, base := sidOf(got.PrefixSID), sidOf(got.BaseAttrs["prefix_sid"]); route != tt.sid || base != tt.sid {
 					t.Errorf("producingWorker(%x) SIDs = %v and %v, want %v", tt.values, route, base, tt.sid)
+				}
+			}
+			wantCount := 0
+			if tt.wantErrored != nil {
+				wantCount = 1
+			}
+			if len(diagnostics) != wantCount {
+				t.Fatalf("producingWorker(%x) published %d attribute errors, want %d", tt.values, len(diagnostics), wantCount)
+			}
+			if tt.wantErrored != nil {
+				var diagnostic AttributeError
+				if err := json.Unmarshal(diagnostics[0], &diagnostic); err != nil {
+					t.Fatalf("json.Unmarshal(%s) error = %v, want nil", diagnostics[0], err)
+				}
+				if !bytes.Equal(diagnostic.Attribute, tt.wantErrored) {
+					t.Errorf("attribute error attribute = %x, want %x", diagnostic.Attribute, tt.wantErrored)
 				}
 			}
 		})
 	}
 }
 
-// RFC 6368 §5: a malformed embedded attribute makes the ATTR_SET malformed, which
-// RFC 7606 §7.16 treats as a withdrawal. The Prefix-SID is malformed when it
-// cannot be parsed (RFC 8669 §6) or holds a malformed SRv6 Service TLV (RFC 9252
-// §7), not for a Label-Index or SRGB length ignored by this family (RFC 8669
-// §3.1, §3.2).
-func TestAttrSetWithMalformedPrefixSIDWithdrawsRoutes(t *testing.T) {
+// A bad Prefix-SID embedded in an ATTR_SET does not make the ATTR_SET malformed
+// and is not reported: the diagnostic covers the top-level attribute only. A
+// nested ATTR_SET is unsupported, not malformed (RFC 6368 §5).
+func TestAttrSetWithBadPrefixSIDIsNotMalformed(t *testing.T) {
 	prefixSID := func(value ...byte) []byte { return benchPathAttr(benchOptionalTra, 40, value) }
 	var (
 		valid           = prefixSID(srv6PrefixSIDValue(srv6InfoSubTLV(srv6InfoFixed()))...)
@@ -555,7 +597,7 @@ func TestAttrSetWithMalformedPrefixSIDWithdrawsRoutes(t *testing.T) {
 	tests := []struct {
 		name      string
 		embedded  [][]byte
-		malformed bool
+		noAttrSet bool   // the ATTR_SET is unsupported and published as an unknown attribute
 		want      string // embedded prefix_sid, checked when set
 	}{
 		{name: "a valid Prefix-SID stays announced", embedded: [][]byte{valid}},
@@ -567,16 +609,16 @@ func TestAttrSetWithMalformedPrefixSIDWithdrawsRoutes(t *testing.T) {
 		{name: "an Originator SRGB of length one stays announced",
 			embedded: [][]byte{prefixSID(0x03, 0x00, 0x01, 0)}, want: `null`},
 		{name: "a later malformed Prefix-SID is ignored", embedded: [][]byte{valid, badService}},
-		{name: "a malformed SRv6 Service TLV withdraws", embedded: [][]byte{badService}, malformed: true},
-		{name: "a malformed SRv6 Service TLV after a Label-Index of length six withdraws",
-			embedded: [][]byte{prefixSID(slices.Concat(shortLabelIndex, []byte{0x05, 0x00, 0x00})...)}, malformed: true},
-		{name: "a TLV running past the end of the attribute withdraws", embedded: [][]byte{overrun}, malformed: true},
-		{name: "a TLV running past the end after a Label-Index of length six withdraws",
-			embedded: [][]byte{prefixSID(slices.Concat(shortLabelIndex, []byte{0x09, 0x00, 0x04})...)}, malformed: true},
-		{name: "a later valid Prefix-SID does not replace a malformed one",
-			embedded: [][]byte{overrun, valid}, malformed: true},
-		{name: "a malformed Prefix-SID beside a nested ATTR_SET withdraws",
-			embedded: [][]byte{nested, overrun}, malformed: true},
+		{name: "a malformed SRv6 Service TLV stays announced", embedded: [][]byte{badService}},
+		{name: "a malformed SRv6 Service TLV after a Label-Index of length six stays announced",
+			embedded: [][]byte{prefixSID(slices.Concat(shortLabelIndex, []byte{0x05, 0x00, 0x00})...)}},
+		{name: "a TLV running past the end of the attribute stays announced", embedded: [][]byte{overrun}},
+		{name: "a TLV running past the end after a Label-Index of length six stays announced",
+			embedded: [][]byte{prefixSID(slices.Concat(shortLabelIndex, []byte{0x09, 0x00, 0x04})...)}},
+		{name: "a later valid Prefix-SID after a malformed one stays announced",
+			embedded: [][]byte{overrun, valid}},
+		{name: "a nested ATTR_SET beside a malformed Prefix-SID stays announced",
+			embedded: [][]byte{nested, overrun}, noAttrSet: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -585,18 +627,16 @@ func TestAttrSetWithMalformedPrefixSIDWithdrawsRoutes(t *testing.T) {
 			attrs := append(benchCommonAttrs(nil),
 				benchMPReach(1, 128, benchVPNNH6, benchRepeat(2, benchVPNPrefix([]byte{0x00, 0x10, 0x01}))),
 				benchPathAttr(benchOptionalTra, 128, attrSet))
-			action := "add"
-			if tt.malformed {
-				action = "del"
+			payloads, diagnostics := srv6Publication(t, bmp.L3VPNV4Msg, attrs)
+			if len(diagnostics) != 0 {
+				t.Errorf("producingWorker(%x) published %d attribute errors, want none", attrSet, len(diagnostics))
 			}
-			for _, payload := range srv6Payloads(t, bmp.L3VPNV4Msg, attrs) {
+			for _, payload := range payloads {
 				got := decodeSRv6Route(t, payload)
 				_, flagged := got.BaseAttrs["attr_set_malformed"]
-				_, serviceFlagged := got.BaseAttrs["srv6_service_malformed"]
-				if got.Action != action || flagged != tt.malformed || serviceFlagged ||
-					(got.BaseAttrs["attr_set"] == nil) != tt.malformed {
-					t.Errorf("producingWorker(%x) action = %q, base_attrs = %v, want %q, attr_set_malformed %t",
-						attrSet, got.Action, got.BaseAttrs, action, tt.malformed)
+				if got.Action != "add" || flagged || (got.BaseAttrs["attr_set"] == nil) != tt.noAttrSet {
+					t.Errorf("producingWorker(%x) action = %q, base_attrs = %v, want add, not malformed, attr_set absent %t",
+						attrSet, got.Action, got.BaseAttrs, tt.noAttrSet)
 				}
 				if tt.want == "" {
 					continue
@@ -702,11 +742,14 @@ func TestWellFormedSRv6L3ServiceIsPublishedOnEveryRoute(t *testing.T) {
 				action = "del"
 			}
 			t.Run(tt.name+" on "+action, func(t *testing.T) {
-				for _, payload := range srv6VPNPayloads(t, 1, psid, withdraw) {
+				payloads, diagnostics := srv6VPNPublication(t, 1, psid, withdraw)
+				if len(diagnostics) != 0 {
+					t.Errorf("producingWorker(%x) published %d attribute errors, want none", psid, len(diagnostics))
+				}
+				for _, payload := range payloads {
 					got := decodeSRv6Route(t, payload)
-					if _, flagged := got.BaseAttrs["srv6_service_malformed"]; flagged || got.Action != action {
-						t.Errorf("producingWorker(%x) action = %q, base_attrs = %v, want %q without srv6_service_malformed",
-							psid, got.Action, got.BaseAttrs, action)
+					if got.Action != action {
+						t.Errorf("producingWorker(%x) action = %q, want %q", psid, got.Action, action)
 					}
 					if !reflect.DeepEqual(any(got.PrefixSID), want) {
 						t.Errorf("producingWorker(%x) prefix_sid = %v, want %v", psid, got.PrefixSID, want)

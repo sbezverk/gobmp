@@ -90,9 +90,6 @@ type BaseAttributes struct {
 	// AttrSetMalformed requests treat-as-withdraw for a malformed ATTR_SET
 	// (RFC 7606 Section 7.16, RFC 6368 Section 5).
 	AttrSetMalformed bool `json:"attr_set_malformed,omitempty"`
-	// SRv6ServiceMalformed requests treat-as-withdraw for a malformed SRv6
-	// Service TLV in the Prefix-SID attribute (RFC 9252 Section 7).
-	SRv6ServiceMalformed bool `json:"srv6_service_malformed,omitempty"`
 	// NHCAttr retains the raw NHC attribute value for forensic use.
 	NHCAttr []byte `json:"nhc_attr,omitempty"`
 	// NHC contains the decoded NHC when its characteristics are usable.
@@ -124,9 +121,9 @@ type BaseAttributes struct {
 	// bgplsErr memoizes a BGP-LS Attribute decode failure so it is logged once.
 	bgplsErr error
 
-	// prefixSIDMalformed reports a Prefix-SID attribute which cannot be parsed
-	// or holds a malformed SRv6 Service TLV. UnmarshalAttrSet reads it.
-	prefixSIDMalformed bool
+	// prefixSIDErr is the error from decoding the first Prefix-SID attribute.
+	// It is a diagnostic only and is neither published nor compared.
+	prefixSIDErr error
 }
 
 // UnknownPathAttribute is the raw form of a BGP path attribute that
@@ -137,6 +134,16 @@ type UnknownPathAttribute struct {
 	Type  uint8  `json:"type"`
 	Flags uint8  `json:"flags"`
 	Value []byte `json:"value,omitempty"`
+}
+
+// PrefixSIDError returns the error from decoding the first BGP Prefix-SID
+// attribute (RFC 8669), or nil if there was none. An attribute embedded in an
+// ATTR_SET is not reported. It is safe to call on a nil receiver.
+func (ba *BaseAttributes) PrefixSIDError() error {
+	if ba == nil {
+		return nil
+	}
+	return ba.prefixSIDErr
 }
 
 func (ba *BaseAttributes) Equal(oba *BaseAttributes) (bool, []string) {
@@ -275,10 +282,6 @@ func (ba *BaseAttributes) Equal(oba *BaseAttributes) (bool, []string) {
 	if ba.AttrSetMalformed != oba.AttrSetMalformed {
 		equal = false
 		diffs = append(diffs, "attr_set_malformed mismatch")
-	}
-	if ba.SRv6ServiceMalformed != oba.SRv6ServiceMalformed {
-		equal = false
-		diffs = append(diffs, "srv6_service_malformed mismatch")
 	}
 	if asEqual, asDiffs := ba.AttrSet.Equal(oba.AttrSet); !asEqual {
 		equal = false
@@ -515,8 +518,7 @@ func unmarshalBaseAttrsFromSlice(attrs []PathAttribute, as4hint *bool) (*BaseAtt
 			}
 			baseAttr.PrefixSID, err = prefixsid.UnmarshalBGPAttrPrefixSID(b)
 			if err != nil {
-				baseAttr.SRv6ServiceMalformed = errors.Is(err, prefixsid.ErrSRv6ServiceMalformed)
-				baseAttr.prefixSIDMalformed = !errors.Is(err, prefixsid.ErrTLVLength)
+				baseAttr.prefixSIDErr = err
 				glog.Errorf("failed to unmarshal Prefix-SID attribute with error: %+v", err)
 			}
 		case 128:

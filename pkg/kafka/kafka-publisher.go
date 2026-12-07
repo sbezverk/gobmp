@@ -49,6 +49,7 @@ const (
 	EndOfRIBMessageTopic              = "gobmp.parsed.end_of_rib"
 	StatsMessageTopic                 = "gobmp.parsed.statistics"
 	RouteMirrorErrorMessageTopic      = "gobmp.parsed.route_mirror_error"
+	AttributeErrorMessageTopic        = "gobmp.parsed.attribute_error"
 	RawMessageTopic                   = "gobmp.raw"
 )
 
@@ -95,8 +96,13 @@ var (
 		EndOfRIBMessageTopic,
 		StatsMessageTopic,
 		RouteMirrorErrorMessageTopic,
+		AttributeErrorMessageTopic,
 		RawMessageTopic,
 	}
+	// optionalTopics are diagnostics. Existing ACLs may predate them, so a
+	// topic which cannot be provisioned is logged and its messages are dropped
+	// instead of failing startup.
+	optionalTopics = []string{RouteMirrorErrorMessageTopic, AttributeErrorMessageTopic}
 )
 
 // TopicSpec describes the options used to create a Kafka topic.
@@ -116,11 +122,10 @@ type publisher struct {
 	doneCh       chan struct{}
 	stopOnce     sync.Once
 	topicPrefix  string
-	// routeMirrorErrorUnavailable is set when provisioning that topic failed.
-	// Its messages are dropped so a missing topic cannot fill Sarama's queue
-	// and block Input() for the route topics.
-	routeMirrorErrorUnavailable bool
-	routeMirrorErrorDropOnce    sync.Once
+	// unavailableTopics holds the optional topics whose provisioning failed.
+	// Their messages are dropped so a missing topic cannot fill Sarama's queue
+	// and block Input() for the route topics. The Once logs the first drop.
+	unavailableTopics map[string]*sync.Once
 }
 
 // topicForMessage maps a BMP message type to its Kafka topic.
@@ -181,6 +186,8 @@ func topicForMessage(t int) (string, bool) {
 		return StatsMessageTopic, true
 	case bmp.RouteMirrorErrorMsg:
 		return RouteMirrorErrorMessageTopic, true
+	case bmp.AttributeErrorMsg:
+		return AttributeErrorMessageTopic, true
 	case bmp.BMPRawMsg:
 		return RawMessageTopic, true
 	}
@@ -192,9 +199,9 @@ func (p *publisher) PublishMessage(t int, key []byte, msg []byte) error {
 	if !ok {
 		return fmt.Errorf("not implemented")
 	}
-	if t == bmp.RouteMirrorErrorMsg && p.routeMirrorErrorUnavailable {
-		p.routeMirrorErrorDropOnce.Do(func() {
-			glog.Warningf("Dropping route mirror error diagnostics: topic %s was not provisioned (further drops are not logged)", WithTopicPrefix(p.topicPrefix, topic))
+	if dropOnce, unavailable := p.unavailableTopics[topic]; unavailable {
+		dropOnce.Do(func() {
+			glog.Warningf("Dropping diagnostics: topic %s was not provisioned (further drops are not logged)", WithTopicPrefix(p.topicPrefix, topic))
 		})
 		return nil
 	}
@@ -271,7 +278,7 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 		err                   error
 		adminOwnedByPublisher bool
 
-		routeMirrorErrorUnavailable bool
+		unavailableTopics = map[string]*sync.Once{}
 	)
 	defer func() {
 		if ca != nil && !adminOwnedByPublisher {
@@ -299,10 +306,9 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 				ConfigEntries:     map[string]string{"retention.ms": kConfig.TopicRetentionTimeMs},
 			}
 			if err := ensureTopic(ca, topicCreateTimeout, spec); err != nil {
-				if t == RouteMirrorErrorMessageTopic {
-					// Existing ACLs may predate this topic; keep starting up.
+				if slices.Contains(optionalTopics, t) {
 					glog.Errorf("Failed to ensure optional topic %s, its messages will be dropped: %+v", spec.Name, err)
-					routeMirrorErrorUnavailable = true
+					unavailableTopics[t] = &sync.Once{}
 					continue
 				}
 				glog.Errorf("New Kafka publisher failed to ensure requested topics with error: %+v", err)
@@ -311,10 +317,12 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 		}
 	} else {
 		glog.Infof("Kafka topic creation skipped; topics must be pre-created before publishing")
-		topic := WithTopicPrefix(kConfig.TopicPrefix, RouteMirrorErrorMessageTopic)
-		if err := checkTopicExists(kafkaSrvs, config, topic); err != nil {
-			glog.Errorf("Optional topic %s is not available, its messages will be dropped: %+v", topic, err)
-			routeMirrorErrorUnavailable = true
+		for _, t := range optionalTopics {
+			topic := WithTopicPrefix(kConfig.TopicPrefix, t)
+			if err := checkTopicExists(kafkaSrvs, config, topic); err != nil {
+				glog.Errorf("Optional topic %s is not available, its messages will be dropped: %+v", topic, err)
+				unavailableTopics[t] = &sync.Once{}
+			}
 		}
 	}
 	producer, err := sarama.NewAsyncProducer(kafkaSrvs, config)
@@ -350,7 +358,7 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 		producer:     producer,
 		topicPrefix:  kConfig.TopicPrefix,
 
-		routeMirrorErrorUnavailable: routeMirrorErrorUnavailable,
+		unavailableTopics: unavailableTopics,
 	}, nil
 }
 

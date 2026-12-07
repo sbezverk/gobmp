@@ -75,6 +75,7 @@ func TestTopicForMessage(t *testing.T) {
 		{bmp.EndOfRIBMsg, endOfRIBMessageTopic, true},
 		{bmp.StatsReportMsg, statsMessageTopic, true},
 		{bmp.RouteMirrorErrorMsg, "gobmp.parsed.route_mirror_error", true},
+		{bmp.AttributeErrorMsg, "gobmp.parsed.attribute_error", true},
 		{bmp.BMPRawMsg, rawMessageTopic, true},
 		{9999, "", false},
 	}
