@@ -272,7 +272,7 @@ func TestTLSListenerRejectsMissingClientCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	serverHandshake := make(chan error, 1)
 	go func() {
 		conn, err := listener.Accept()
@@ -280,7 +280,7 @@ func TestTLSListenerRejectsMissingClientCertificate(t *testing.T) {
 			serverHandshake <- err
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		serverHandshake <- conn.(*tls.Conn).Handshake()
 	}()
 
