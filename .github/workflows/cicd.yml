@@ -350,7 +350,7 @@ jobs:
           runSuite ebgp "${runner}" "${cases}" http://127.0.0.1:8080 32
           runSuite ibgp "${runner}" "${cases}/ibgp" http://127.0.0.1:8081 6
           # The event cases expect the routes the eBGP suite leaves on the router.
-          runSuite events "./${cases}/events_runner.sh" "${cases}/events" http://127.0.0.1:8080 16
+          runSuite events "./${cases}/events_runner.sh" "${cases}/events" http://127.0.0.1:8080 24
       - name: Collect validator v2 cEOS integration logs
         if: always()
         run: |
