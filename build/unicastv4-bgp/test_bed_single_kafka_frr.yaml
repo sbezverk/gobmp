@@ -4,14 +4,16 @@ networks:
       config:
         - subnet: 10.1.1.0/24
 
-  frr-1-eth1-frr-2-eth0:
+  frr-1-gi1-bgpinjector-gi0:
     driver_opts:
+      com.docker.network.container_iface_prefix: frr-1
       com.docker.network.driver.mtu: 9000
     internal: true
-    name: frr-1-eth1-frr-2-eth0
     ipam:
       config:
-        - subnet: 192.168.100.0/24
+        - subnet: 10.2.1.0/24
+          gateway: 10.2.1.254
+    name: frr-1-gi1-bgpinjector-gi0
 
 services:
   zoo:
@@ -90,28 +92,38 @@ services:
     networks:
       gobmp-frr-1:
         ipv4_address: 10.1.1.3
-      frr-1-eth1-frr-2-eth0:
-        ipv4_address: 192.168.100.11
+      frr-1-gi1-bgpinjector-gi0:
+        ipv4_address: 10.2.1.3
     volumes:
       - ./configs/frr-1.conf:/etc/frr/frr.conf:ro
       - ./configs/frr-daemons:/etc/frr/daemons:ro
     depends_on:
       - gobmp
 
-  frr-2:
-    # FRRouting acts as BGP speaker (AS 65002), peers with frr-1 over the
-    # internal 192.168.100.0/24 link.  No BMP configuration required.
-    image: sbezverk/frr_v8.4.1:cicd
-    container_name: frr-2
-    hostname: frr-2
-    privileged: true
-    stdin_open: true
-    tty: true
+  bgpinjector:
+    image: ${BGPINJECTOR_IMAGE:-ghcr.io/sbezverk/bgpinjector:0.3.0}
+    container_name: bgpinjector
+    hostname: bgpinjector
+    restart: on-failure
+    ports:
+      - "127.0.0.1:8080:8080"
+    expose:
+      - "8080"
+    command:
+      - "-api-address=0.0.0.0:8080"
+      - "-local-address=10.2.1.5"
+      - "-speaker-address=10.2.1.3:179"
+      - "-router-id=4.4.4.4"
+      - "-local-as=50123"
+      - "-hold-time=30"
+      - "-retry-interval=1s"
+      - "-next-hop-mode=preserve"
+      - "-rate=1"
+      - "-ingress-type=none"
+    cap_add:
+      - NET_ADMIN
     networks:
-      frr-1-eth1-frr-2-eth0:
-        ipv4_address: 192.168.100.12
-    volumes:
-      - ./configs/frr-2.conf:/etc/frr/frr.conf:ro
-      - ./configs/frr-daemons:/etc/frr/daemons:ro
+      frr-1-gi1-bgpinjector-gi0:
+        ipv4_address: 10.2.1.5
     depends_on:
-      - gobmp
+      - frr-1

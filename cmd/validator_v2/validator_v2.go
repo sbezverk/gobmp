@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -16,19 +17,28 @@ import (
 	"time"
 
 	"github.com/golang/glog"
+	"github.com/sbezverk/gobmp/pkg/kafka"
 	"github.com/sbezverk/tools/kafka_consumer"
 )
 
 var (
-	testFile string
-	apiSrv   string
-	kafkaSrv string
+	testFile        string
+	apiSrv          string
+	kafkaSrv        string
+	kafkaTLS        bool
+	kafkaCA         string
+	kafkaClientCert string
+	kafkaClientKey  string
 )
 
 func init() {
 	flag.StringVar(&testFile, "test-file", "", "Path to the test file")
 	flag.StringVar(&apiSrv, "api-srv", "", "API server address")
 	flag.StringVar(&kafkaSrv, "kafka-srv", "", "Kafka server address")
+	flag.BoolVar(&kafkaTLS, "kafka-tls", false, "Enable TLS for Kafka connection")
+	flag.StringVar(&kafkaCA, "kafka-ca", "", "Path to Kafka CA certificate")
+	flag.StringVar(&kafkaClientCert, "kafka-client-cert", "", "Path to Kafka client certificate")
+	flag.StringVar(&kafkaClientKey, "kafka-client-key", "", "Path to Kafka client key")
 }
 
 func validateAndNormalize(f *Fixture) error {
@@ -267,6 +277,16 @@ func main() {
 		os.Exit(1)
 	}
 
+	opts := []kafka_consumer.KafkaConsumerOption{}
+
+	tlsCfg, err := validateTLSParams()
+	if err != nil {
+		glog.Errorf("TLS validation failed: %v", err)
+		os.Exit(1)
+	}
+	if tlsCfg != nil {
+		opts = append(opts, kafka_consumer.WithTLSConfig(tlsCfg))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(fixture.Observe.timeoutSec)*time.Second)
 	defer cancel()
 	kafkaCfg := kafka_consumer.KafkaConsumerConfig{
@@ -274,7 +294,7 @@ func main() {
 		ConsumerGroups: []string{"gobmp_validator"},
 		Topics:         []string{fixture.Observe.Topic},
 	}
-	consumer, err := kafka_consumer.NewKafkaConsumer(ctx, "gobmp_validator", "gobmp_validator_group_"+strconv.FormatInt(time.Now().UnixNano(), 10), &kafkaCfg)
+	consumer, err := kafka_consumer.NewKafkaConsumerWithOpts(ctx, "gobmp_validator", "gobmp_validator_group_"+strconv.FormatInt(time.Now().UnixNano(), 10), &kafkaCfg, opts...)
 	if err != nil {
 		glog.Errorf("failed to create Kafka consumer: %v", err)
 		os.Exit(1)
@@ -595,4 +615,24 @@ func valueAtPath(msg map[string]any, path string) (any, bool) {
 		}
 	}
 	return cur, true
+}
+
+func validateTLSParams() (*tls.Config, error) {
+	var tlsCfg *tls.Config
+	if kafkaTLS {
+		var err error
+		tlsCfg, err = kafka.NewTLSConfig(kafkaCA, kafkaClientCert, kafkaClientKey)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create Kafka TLS config: %v", err)
+		}
+	} else {
+		if kafkaCA != "" {
+			return nil, fmt.Errorf("Kafka CA file specified but TLS is not enabled")
+		}
+		if kafkaClientCert != "" || kafkaClientKey != "" {
+			return nil, fmt.Errorf("Kafka client certificate or key specified but TLS is not enabled")
+		}
+	}
+
+	return tlsCfg, nil
 }

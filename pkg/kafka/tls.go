@@ -48,3 +48,10 @@ func newTLSConfig(caFile, clientCert, clientKey string) (*tls.Config, error) {
 
 	return cfg, nil
 }
+
+// NewTLSConfig builds a client TLS configuration for Kafka broker connections.
+// An empty CA path uses the system trust store. Supplying both clientCert and
+// clientKey enables mutual TLS.
+func NewTLSConfig(caFile, clientCert, clientKey string) (*tls.Config, error) {
+	return newTLSConfig(caFile, clientCert, clientKey)
+}

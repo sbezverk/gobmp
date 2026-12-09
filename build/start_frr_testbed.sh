@@ -14,8 +14,9 @@ assert_collector_absent() {
 
 assert_collector_absent
 # FRR depends_on gobmp in this Compose file. Explicit prerequisites and
-# --no-deps are required to keep BMP disconnected until both routers are ready.
-docker compose -f "$compose_file" up --detach --no-deps zoo kafka frr-1 frr-2
+# --no-deps are required to keep BMP disconnected until FRR and bgpinjector
+# have established their BGP session.
+docker compose -f "$compose_file" up --detach --no-deps zoo kafka frr-1 bgpinjector
 assert_collector_absent
 
 # The outer timeout owns the complete readiness budget, including blocked CLI
@@ -52,27 +53,27 @@ router_ready() {
     fi
 }
 
-until router_ready frr-1 192.168.100.12 && router_ready frr-2 192.168.100.11; do
+until router_ready frr-1 10.2.1.5; do
     sleep 2
 done
 READY
 then
-    echo "Both FRR routers and BGP adjacencies are ready"
+    echo "FRR, bgpinjector, and their BGP adjacency are ready"
 else
     status=$?
     echo "FRR readiness failed; gobmp has not been started" >&2
     exit "$status"
 fi
 
-before=$(docker inspect --format '{{.Id}} {{.State.StartedAt}} {{.RestartCount}}' frr-1 frr-2)
-if ! awk 'NF != 3 { bad = 1 } END { exit bad || NR != 2 }' <<< "$before"; then
+before=$(docker inspect --format '{{.Id}} {{.State.StartedAt}} {{.RestartCount}}' frr-1)
+if ! awk 'NF != 3 { bad = 1 } END { exit bad || NR != 1 }' <<< "$before"; then
     echo "Invalid FRR container identity snapshot" >&2
     exit 1
 fi
 
 docker compose -f "$compose_file" up --detach --no-deps --no-recreate gobmp
 
-after=$(docker inspect --format '{{.Id}} {{.State.StartedAt}} {{.RestartCount}}' frr-1 frr-2)
+after=$(docker inspect --format '{{.Id}} {{.State.StartedAt}} {{.RestartCount}}' frr-1)
 if [[ "$before" != "$after" ]]; then
     printf 'FRR container identity changed while starting gobmp:\nbefore:\n%s\nafter:\n%s\n' "$before" "$after" >&2
     exit 1
