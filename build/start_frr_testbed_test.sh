@@ -16,6 +16,7 @@ printf '%s\n' "$*" >> "$FAKE_DOCKER_STATE/commands.log"
 case "$1" in
     compose)
         case " $* " in
+            *" run --rm --no-deps kafka-cert-init "*) ;;
             *" ps "*)
                 if [[ "$FAKE_DOCKER_CASE" == existing_collector || -e "$FAKE_DOCKER_STATE/collector" ]]; then
                     echo collector-id
@@ -123,6 +124,7 @@ if [[ $(cat "$scratch/healthy/exit") != 0 || ! -e "$scratch/healthy/collector" ]
     echo "healthy startup did not start the collector" >&2
     exit 1
 fi
+grep -Fq -- "run --rm --no-deps kafka-cert-init" "$scratch/healthy/commands.log"
 grep -Fq -- "up --detach --no-deps zoo kafka frr-1 bgpinjector" "$scratch/healthy/commands.log"
 grep -Fq -- "up --detach --no-deps --no-recreate gobmp" "$scratch/healthy/commands.log"
 [[ $(cat "$scratch/healthy/inspects") == 2 ]]

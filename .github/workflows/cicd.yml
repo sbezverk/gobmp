@@ -130,7 +130,7 @@ jobs:
       - name: Build gobmp container
         run: make container REGISTRY_NAME=localhost IMAGE_VERSION=cicd
       - name: Build validator binary
-        run: make validator
+        run: make validator validator-v2
       - name: check for gobmp container
         run: docker images
       - name: Add kafka host aliases to /etc/hosts
@@ -294,8 +294,21 @@ jobs:
       - name: Add kafka host to /etc/hosts
         run: |
             sudo echo "127.0.0.1 kafka" | sudo tee -a /etc/hosts
+      - name: run validator v2 for ipv4 unicast announce (FRR mTLS)
+        id: validation_5
+        run: |
+          ./bin/validator_v2 \
+            --api-srv=http://127.0.0.1:8080 \
+            --kafka-srv=kafka:9094 \
+            --kafka-tls \
+            --kafka-ca=./build/unicastv4-bgp/certs/ca.crt \
+            --kafka-client-cert=./build/unicastv4-bgp/certs/client.crt \
+            --kafka-client-key=./build/unicastv4-bgp/certs/client.key \
+            --test-file=./cmd/validator_v2/testcases/ipv4_ipv6_vpnv4_vpnv6/ipv4_unicast_announce_frr.json \
+            --v=3
+        continue-on-error: true
       - name: Check on failures
-        if: steps.session_5.outcome != 'success'
+        if: steps.session_5.outcome != 'success' || steps.validation_5.outcome != 'success'
         run: |
           docker ps -a
           docker logs gobmp
