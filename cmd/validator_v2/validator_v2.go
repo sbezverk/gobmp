@@ -277,26 +277,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	opts := []kafka_consumer.KafkaConsumerOption{}
-
-	tlsCfg, err := validateTLSParams()
-	if err != nil {
-		glog.Errorf("TLS validation failed: %v", err)
-		os.Exit(1)
-	}
-	if tlsCfg != nil {
-		opts = append(opts, kafka_consumer.WithTLSConfig(tlsCfg))
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(fixture.Observe.timeoutSec)*time.Second)
 	defer cancel()
-	kafkaCfg := kafka_consumer.KafkaConsumerConfig{
-		Brokers:        []string{kafkaSrv},
-		ConsumerGroups: []string{"gobmp_validator"},
-		Topics:         []string{fixture.Observe.Topic},
-	}
-	consumer, err := kafka_consumer.NewKafkaConsumerWithOpts(ctx, "gobmp_validator", "gobmp_validator_group_"+strconv.FormatInt(time.Now().UnixNano(), 10), &kafkaCfg, opts...)
+	consumer, err := createKafkaConsumer(ctx, kafkaSrv, fixture.Observe.Topic, kafka_consumer.NewKafkaConsumerWithOpts)
 	if err != nil {
-		glog.Errorf("failed to create Kafka consumer: %v", err)
+		glog.Errorf("%v", err)
 		os.Exit(1)
 	}
 	consumer.Start()
@@ -635,4 +620,34 @@ func validateTLSParams() (*tls.Config, error) {
 	}
 
 	return tlsCfg, nil
+}
+
+func kafkaConsumerOptions() ([]kafka_consumer.KafkaConsumerOption, error) {
+	tlsCfg, err := validateTLSParams()
+	if err != nil {
+		return nil, err
+	}
+	if tlsCfg == nil {
+		return nil, nil
+	}
+	return []kafka_consumer.KafkaConsumerOption{kafka_consumer.WithTLSConfig(tlsCfg)}, nil
+}
+
+type kafkaConsumerFactory func(context.Context, string, string, *kafka_consumer.KafkaConsumerConfig, ...kafka_consumer.KafkaConsumerOption) (kafka_consumer.KafkaConsumer, error)
+
+func createKafkaConsumer(ctx context.Context, broker, topic string, factory kafkaConsumerFactory) (kafka_consumer.KafkaConsumer, error) {
+	opts, err := kafkaConsumerOptions()
+	if err != nil {
+		return nil, fmt.Errorf("TLS validation failed: %w", err)
+	}
+	kafkaCfg := kafka_consumer.KafkaConsumerConfig{
+		Brokers:        []string{broker},
+		ConsumerGroups: []string{"gobmp_validator"},
+		Topics:         []string{topic},
+	}
+	consumer, err := factory(ctx, "gobmp_validator", "gobmp_validator_group_"+strconv.FormatInt(time.Now().UnixNano(), 10), &kafkaCfg, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create Kafka consumer: %w", err)
+	}
+	return consumer, nil
 }

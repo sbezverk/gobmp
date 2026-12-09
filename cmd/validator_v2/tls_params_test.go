@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -8,12 +9,15 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sbezverk/tools/kafka_consumer"
 )
 
 func TestValidateTLSParams(t *testing.T) {
@@ -122,6 +126,103 @@ func TestValidateTLSParams(t *testing.T) {
 			}
 			if tt.clientCert != "" && len(got.Certificates) != 1 {
 				t.Errorf("Certificates has length %d, want 1 for mTLS", len(got.Certificates))
+			}
+		})
+	}
+}
+
+func TestCreateKafkaConsumer(t *testing.T) {
+	caFile, clientCertFile, clientKeyFile := createTLSParamsTestFiles(t)
+
+	tests := []struct {
+		name       string
+		enabled    bool
+		ca         string
+		clientCert string
+		clientKey  string
+		wantErr    string
+		factoryErr error
+		wantOpts   int
+	}{
+		{
+			name: "plaintext",
+		},
+		{
+			name:     "TLS",
+			enabled:  true,
+			wantOpts: 1,
+		},
+		{
+			name:       "mutual TLS",
+			enabled:    true,
+			ca:         caFile,
+			clientCert: clientCertFile,
+			clientKey:  clientKeyFile,
+			wantOpts:   1,
+		},
+		{
+			name:    "invalid TLS parameters",
+			enabled: true,
+			ca:      filepath.Join(t.TempDir(), "missing-ca.pem"),
+			wantErr: "TLS validation failed: failed to create Kafka TLS config",
+		},
+		{
+			name:       "consumer creation error",
+			enabled:    true,
+			clientCert: clientCertFile,
+			clientKey:  clientKeyFile,
+			factoryErr: errors.New("broker unavailable"),
+			wantErr:    "failed to create Kafka consumer: broker unavailable",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setTLSParamsForTest(t, tt.enabled, tt.ca, tt.clientCert, tt.clientKey)
+
+			factoryCalled := false
+			var gotConfig *kafka_consumer.KafkaConsumerConfig
+			var gotOptions int
+			factory := func(_ context.Context, name, group string, cfg *kafka_consumer.KafkaConsumerConfig, opts ...kafka_consumer.KafkaConsumerOption) (kafka_consumer.KafkaConsumer, error) {
+				factoryCalled = true
+				gotConfig = cfg
+				gotOptions = len(opts)
+				if name != "gobmp_validator" {
+					t.Errorf("consumer name = %q, want gobmp_validator", name)
+				}
+				if !strings.HasPrefix(group, "gobmp_validator_group_") {
+					t.Errorf("consumer group = %q, want gobmp_validator_group_ prefix", group)
+				}
+				return nil, tt.factoryErr
+			}
+
+			_, err := createKafkaConsumer(context.Background(), "kafka:9094", "gobmp.parsed.unicast_prefix_v4", factory)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("createKafkaConsumer() error = %v, want error containing %q", err, tt.wantErr)
+				}
+				if factoryCalled != (tt.factoryErr != nil) {
+					t.Fatalf("consumer factory called = %t, want %t", factoryCalled, tt.factoryErr != nil)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("createKafkaConsumer() error = %v", err)
+			}
+			if !factoryCalled {
+				t.Fatal("consumer factory was not called")
+			}
+			if gotOptions != tt.wantOpts {
+				t.Fatalf("consumer factory received %d options, want %d", gotOptions, tt.wantOpts)
+			}
+			if gotConfig == nil || len(gotConfig.Brokers) != 1 || gotConfig.Brokers[0] != "kafka:9094" {
+				t.Fatalf("consumer config brokers = %#v, want [kafka:9094]", gotConfig)
+			}
+			if len(gotConfig.Topics) != 1 || gotConfig.Topics[0] != "gobmp.parsed.unicast_prefix_v4" {
+				t.Fatalf("consumer config topics = %#v, want gobmp parsed IPv4 topic", gotConfig.Topics)
+			}
+			if len(gotConfig.ConsumerGroups) != 1 || gotConfig.ConsumerGroups[0] != "gobmp_validator" {
+				t.Fatalf("consumer config groups = %#v, want [gobmp_validator]", gotConfig.ConsumerGroups)
 			}
 		})
 	}
