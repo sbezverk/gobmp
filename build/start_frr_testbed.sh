@@ -13,6 +13,11 @@ assert_collector_absent() {
 }
 
 assert_collector_absent
+# The local Kafka listener uses short-lived broker and client certificates
+# signed by a generated test CA. Private keys remain ignored by Git; the broker
+# key is copied into a read-only Docker volume with restricted permissions.
+bash ./build/generate_kafka_test_certs.sh
+docker compose -f "$compose_file" run --rm --no-deps kafka-cert-init
 # FRR depends_on gobmp in this Compose file. Explicit prerequisites and
 # --no-deps are required to keep BMP disconnected until FRR and bgpinjector
 # have established their BGP session.

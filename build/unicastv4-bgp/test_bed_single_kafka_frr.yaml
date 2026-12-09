@@ -38,25 +38,48 @@ services:
     hostname: kafka
     container_name: kafka
     ports:
-      - "9092:9092"
-      - "9093:9093"
+      - "127.0.0.1:9094:9094"
     environment:
       - KAFKA_ENABLE_KRAFT=no
       - KAFKA_CFG_NODE_ID=0
       - KAFKA_CFG_PROCESS_ROLES=controller,broker
-      - ALLOW_PLAINTEXT_LISTENER=yes
-      - KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+      - KAFKA_CFG_ADVERTISED_LISTENERS=SSL://kafka:9094
       - KAFKA_CFG_ZOOKEEPER_CONNECT=10.1.1.5:2181
-      - KAFKA_CFG_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093
-      - KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      - KAFKA_CFG_LISTENERS=SSL://:9094,CONTROLLER://:9093
+      - KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP=SSL:SSL,CONTROLLER:PLAINTEXT
       - KAFKA_CFG_CONTROLLER_QUORUM_VOTERS=0@kafka:9093
       - KAFKA_CFG_CONTROLLER_LISTENER_NAMES=CONTROLLER
+      - KAFKA_CFG_INTER_BROKER_LISTENER_NAME=SSL
+      - KAFKA_TLS_TYPE=PEM
+      - KAFKA_TLS_CLIENT_AUTH=required
+      - KAFKA_CFG_LISTENER_NAME_SSL_SSL_CLIENT_AUTH=required
       - BITNAMI_DEBUG=true
     depends_on:
-      - zoo
+      zoo:
+        condition: service_started
+      kafka-cert-init:
+        condition: service_completed_successfully
+    volumes:
+      - kafka-certs:/opt/bitnami/kafka/config/certs:ro
     networks:
       gobmp-frr-1:
         ipv4_address: 10.1.1.4
+
+  kafka-cert-init:
+    image: sbezverk/kafka:cicd
+    platform: linux/amd64
+    user: "0:0"
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        install -o 1001 -g 0 -m 0640 /source/broker.crt /target/kafka.keystore.pem
+        install -o 1001 -g 0 -m 0640 /source/broker.key /target/kafka.keystore.key
+        install -o 1001 -g 0 -m 0640 /source/ca.crt /target/kafka.truststore.pem
+        chown 1001:0 /target
+        chmod 0750 /target
+    volumes:
+      - ./certs:/source:ro
+      - kafka-certs:/target
 
   gobmp:
     image: localhost/gobmp:cicd
@@ -77,6 +100,9 @@ services:
     volumes:
       - "/tmp:/tmp"
       - ./configs/gobmp.yaml:/etc/gobmp/config.yaml:ro
+      - ./certs/ca.crt:/etc/kafka/certs/ca.crt:ro
+      - ./certs/client.crt:/etc/kafka/certs/client.crt:ro
+      - ./certs/client.key:/etc/kafka/certs/client.key:ro
 
   frr-1:
     # FRRouting acts as BGP speaker (AS 65001) and BMP server.
@@ -97,6 +123,9 @@ services:
     volumes:
       - ./configs/frr-1.conf:/etc/frr/frr.conf:ro
       - ./configs/frr-daemons:/etc/frr/daemons:ro
+      - ./certs/ca.crt:/etc/kafka/certs/ca.crt:ro
+      - ./certs/client.crt:/etc/kafka/certs/client.crt:ro
+      - ./certs/client.key:/etc/kafka/certs/client.key:ro
     depends_on:
       - gobmp
 
@@ -127,3 +156,6 @@ services:
         ipv4_address: 10.2.1.5
     depends_on:
       - frr-1
+
+volumes:
+  kafka-certs:
