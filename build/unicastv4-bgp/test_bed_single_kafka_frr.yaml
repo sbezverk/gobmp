@@ -15,6 +15,11 @@ networks:
           gateway: 10.2.1.254
     name: frr-1-gi1-bgpinjector-gi0
 
+  # Keep the BGP peering network isolated while giving the host-side
+  # validator a path to bgpinjector's HTTP API through its loopback-published
+  # port.
+  bgpinjector-api: {}
+
 services:
   zoo:
     image: sbezverk/zookeeper:cicd
@@ -152,6 +157,7 @@ services:
     cap_add:
       - NET_ADMIN
     networks:
+      bgpinjector-api: {}
       frr-1-gi1-bgpinjector-gi0:
         ipv4_address: 10.2.1.5
     depends_on:
