@@ -627,10 +627,10 @@ func validateTLSParams() (*tls.Config, error) {
 		}
 	} else {
 		if kafkaCA != "" {
-			return nil, fmt.Errorf("Kafka CA file specified but TLS is not enabled")
+			return nil, fmt.Errorf("kafka CA file specified but TLS is not enabled")
 		}
 		if kafkaClientCert != "" || kafkaClientKey != "" {
-			return nil, fmt.Errorf("Kafka client certificate or key specified but TLS is not enabled")
+			return nil, fmt.Errorf("kafka client certificate or key specified but TLS is not enabled")
 		}
 	}
 
