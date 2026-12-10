@@ -4,14 +4,21 @@ networks:
       config:
         - subnet: 10.1.1.0/24
 
-  frr-1-eth1-frr-2-eth0:
+  frr-1-gi1-bgpinjector-gi0:
     driver_opts:
+      com.docker.network.container_iface_prefix: frr-1
       com.docker.network.driver.mtu: 9000
     internal: true
-    name: frr-1-eth1-frr-2-eth0
     ipam:
       config:
-        - subnet: 192.168.100.0/24
+        - subnet: 10.2.1.0/24
+          gateway: 10.2.1.254
+    name: frr-1-gi1-bgpinjector-gi0
+
+  # Keep the BGP peering network isolated while giving the host-side
+  # validator a path to bgpinjector's HTTP API through its loopback-published
+  # port.
+  bgpinjector-api: {}
 
 services:
   zoo:
@@ -36,25 +43,48 @@ services:
     hostname: kafka
     container_name: kafka
     ports:
-      - "9092:9092"
-      - "9093:9093"
+      - "127.0.0.1:9094:9094"
     environment:
       - KAFKA_ENABLE_KRAFT=no
       - KAFKA_CFG_NODE_ID=0
       - KAFKA_CFG_PROCESS_ROLES=controller,broker
-      - ALLOW_PLAINTEXT_LISTENER=yes
-      - KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+      - KAFKA_CFG_ADVERTISED_LISTENERS=SSL://kafka:9094
       - KAFKA_CFG_ZOOKEEPER_CONNECT=10.1.1.5:2181
-      - KAFKA_CFG_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093
-      - KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      - KAFKA_CFG_LISTENERS=SSL://:9094,CONTROLLER://:9093
+      - KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP=SSL:SSL,CONTROLLER:PLAINTEXT
       - KAFKA_CFG_CONTROLLER_QUORUM_VOTERS=0@kafka:9093
       - KAFKA_CFG_CONTROLLER_LISTENER_NAMES=CONTROLLER
+      - KAFKA_CFG_INTER_BROKER_LISTENER_NAME=SSL
+      - KAFKA_TLS_TYPE=PEM
+      - KAFKA_TLS_CLIENT_AUTH=required
+      - KAFKA_CFG_LISTENER_NAME_SSL_SSL_CLIENT_AUTH=required
       - BITNAMI_DEBUG=true
     depends_on:
-      - zoo
+      zoo:
+        condition: service_started
+      kafka-cert-init:
+        condition: service_completed_successfully
+    volumes:
+      - kafka-certs:/opt/bitnami/kafka/config/certs:ro
     networks:
       gobmp-frr-1:
         ipv4_address: 10.1.1.4
+
+  kafka-cert-init:
+    image: sbezverk/kafka:cicd
+    platform: linux/amd64
+    user: "0:0"
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        install -o 1001 -g 0 -m 0640 /source/broker.crt /target/kafka.keystore.pem
+        install -o 1001 -g 0 -m 0640 /source/broker.key /target/kafka.keystore.key
+        install -o 1001 -g 0 -m 0640 /source/ca.crt /target/kafka.truststore.pem
+        chown 1001:0 /target
+        chmod 0750 /target
+    volumes:
+      - ./certs:/source:ro
+      - kafka-certs:/target
 
   gobmp:
     image: localhost/gobmp:cicd
@@ -75,6 +105,9 @@ services:
     volumes:
       - "/tmp:/tmp"
       - ./configs/gobmp.yaml:/etc/gobmp/config.yaml:ro
+      - ./certs/ca.crt:/etc/kafka/certs/ca.crt:ro
+      - ./certs/client.crt:/etc/kafka/certs/client.crt:ro
+      - ./certs/client.key:/etc/kafka/certs/client.key:ro
 
   frr-1:
     # FRRouting acts as BGP speaker (AS 65001) and BMP server.
@@ -90,28 +123,45 @@ services:
     networks:
       gobmp-frr-1:
         ipv4_address: 10.1.1.3
-      frr-1-eth1-frr-2-eth0:
-        ipv4_address: 192.168.100.11
+      frr-1-gi1-bgpinjector-gi0:
+        ipv4_address: 10.2.1.3
     volumes:
       - ./configs/frr-1.conf:/etc/frr/frr.conf:ro
       - ./configs/frr-daemons:/etc/frr/daemons:ro
+      - ./certs/ca.crt:/etc/kafka/certs/ca.crt:ro
+      - ./certs/client.crt:/etc/kafka/certs/client.crt:ro
+      - ./certs/client.key:/etc/kafka/certs/client.key:ro
     depends_on:
       - gobmp
 
-  frr-2:
-    # FRRouting acts as BGP speaker (AS 65002), peers with frr-1 over the
-    # internal 192.168.100.0/24 link.  No BMP configuration required.
-    image: sbezverk/frr_v8.4.1:cicd
-    container_name: frr-2
-    hostname: frr-2
-    privileged: true
-    stdin_open: true
-    tty: true
+  bgpinjector:
+    image: ${BGPINJECTOR_IMAGE:-ghcr.io/sbezverk/bgpinjector:0.3.0}
+    container_name: bgpinjector
+    hostname: bgpinjector
+    restart: on-failure
+    ports:
+      - "127.0.0.1:8080:8080"
+    expose:
+      - "8080"
+    command:
+      - "-api-address=0.0.0.0:8080"
+      - "-local-address=10.2.1.5"
+      - "-speaker-address=10.2.1.3:179"
+      - "-router-id=4.4.4.4"
+      - "-local-as=50123"
+      - "-hold-time=30"
+      - "-retry-interval=1s"
+      - "-next-hop-mode=preserve"
+      - "-rate=1"
+      - "-ingress-type=none"
+    cap_add:
+      - NET_ADMIN
     networks:
-      frr-1-eth1-frr-2-eth0:
-        ipv4_address: 192.168.100.12
-    volumes:
-      - ./configs/frr-2.conf:/etc/frr/frr.conf:ro
-      - ./configs/frr-daemons:/etc/frr/daemons:ro
+      bgpinjector-api: {}
+      frr-1-gi1-bgpinjector-gi0:
+        ipv4_address: 10.2.1.5
     depends_on:
-      - gobmp
+      - frr-1
+
+volumes:
+  kafka-certs:

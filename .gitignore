@@ -24,3 +24,4 @@ rfc-test-output.txt
 # Dependency directories (remove the comment below to include it)
 pkg/bmp/CLAUDE.md
 pkg/message/CLAUDE.md
+build/unicastv4-bgp/certs/

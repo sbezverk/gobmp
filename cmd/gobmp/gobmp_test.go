@@ -261,6 +261,8 @@ func newTestFlagSet() *flag.FlagSet {
 	fs.StringVar(&kafkaSkipTopicCreation, "kafka-skip-topic-creation", "false", "")
 	fs.BoolVar(&kafkaTLS, "kafka-tls", false, "")
 	fs.StringVar(&kafkaCA, "kafka-ca", "", "")
+	fs.StringVar(&kafkaClientCert, "kafka-client-cert", "", "")
+	fs.StringVar(&kafkaClientKey, "kafka-client-key", "", "")
 	fs.StringVar(&natsSrv, "nats-server", "", "")
 	fs.IntVar(&natsMaxPendingAcks, "nats-max-pending-acks", defaultNATSMaxPendingAcks, "")
 	fs.IntVar(&natsAckTimeoutMs, "nats-ack-timeout-ms", defaultNATSAckTimeoutMs, "")
@@ -721,6 +723,96 @@ func TestApplyConfigOverrides_KafkaTLS(t *testing.T) {
 	}
 	if got, want := cfg.KafkaConfig.KafkaCA, "/etc/pki/tls/certs/example-ca.pem"; got != want {
 		t.Errorf("KafkaCA = %q, want %q", got, want)
+	}
+}
+
+func TestApplyConfigOverrides_KafkaClientCertificate(t *testing.T) {
+	fs := newTestFlagSet()
+	for name, value := range map[string]string{
+		"kafka-client-cert": "/etc/gobmp/client.pem",
+		"kafka-client-key":  "/etc/gobmp/client-key.pem",
+	} {
+		if err := fs.Set(name, value); err != nil {
+			t.Fatalf("failed to set flag %s: %v", name, err)
+		}
+	}
+
+	cfg := &config.Config{KafkaConfig: &config.KafkaConfig{
+		KafkaClientCert: "/old/client.pem",
+		KafkaClientKey:  "/old/client-key.pem",
+	}}
+	if err := applyConfigOverrides(cfg, fs); err != nil {
+		t.Fatalf("applyConfigOverrides: %v", err)
+	}
+	if got, want := cfg.KafkaConfig.KafkaClientCert, "/etc/gobmp/client.pem"; got != want {
+		t.Errorf("KafkaClientCert = %q, want %q", got, want)
+	}
+	if got, want := cfg.KafkaConfig.KafkaClientKey, "/etc/gobmp/client-key.pem"; got != want {
+		t.Errorf("KafkaClientKey = %q, want %q", got, want)
+	}
+}
+
+func TestApplyConfigOverrides_KafkaClientCertificateInitializesConfig(t *testing.T) {
+	tests := []struct {
+		name     string
+		flag     string
+		value    string
+		wantCert string
+		wantKey  string
+	}{
+		{name: "certificate flag", flag: "kafka-client-cert", value: "/etc/gobmp/client.pem", wantCert: "/etc/gobmp/client.pem"},
+		{name: "key flag", flag: "kafka-client-key", value: "/etc/gobmp/client-key.pem", wantKey: "/etc/gobmp/client-key.pem"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fs := newTestFlagSet()
+			if err := fs.Set(tt.flag, tt.value); err != nil {
+				t.Fatalf("set %s: %v", tt.flag, err)
+			}
+			cfg := &config.Config{}
+			if err := applyConfigOverrides(cfg, fs); err != nil {
+				t.Fatalf("applyConfigOverrides: %v", err)
+			}
+			if cfg.KafkaConfig == nil {
+				t.Fatal("KafkaConfig is nil, want lazy initialization")
+			}
+			if cfg.KafkaConfig.KafkaClientCert != tt.wantCert {
+				t.Errorf("KafkaClientCert = %q, want %q", cfg.KafkaConfig.KafkaClientCert, tt.wantCert)
+			}
+			if cfg.KafkaConfig.KafkaClientKey != tt.wantKey {
+				t.Errorf("KafkaClientKey = %q, want %q", cfg.KafkaConfig.KafkaClientKey, tt.wantKey)
+			}
+		})
+	}
+}
+
+func TestToKafkaPublisherConfig(t *testing.T) {
+	kafkaConfig := &config.KafkaConfig{
+		KafkaSrv:          "kafka.example:9094",
+		KafkaTpRetnTimeMs: 1200,
+		KafkaTopicPrefix:  "prod",
+		SkipTopicCreation: true,
+		KafkaTLS:          true,
+		KafkaCA:           "/etc/gobmp/broker-ca.pem",
+		KafkaClientCert:   " /etc/gobmp/client.pem ",
+		KafkaClientKey:    " /etc/gobmp/client-key.pem ",
+	}
+
+	got := toKafkaPublisherConfig(kafkaConfig)
+	if got.ServerAddress != kafkaConfig.KafkaSrv {
+		t.Errorf("ServerAddress = %q, want %q", got.ServerAddress, kafkaConfig.KafkaSrv)
+	}
+	if got.TopicRetentionTimeMs != "1200" {
+		t.Errorf("TopicRetentionTimeMs = %q, want %q", got.TopicRetentionTimeMs, "1200")
+	}
+	if got.TopicPrefix != kafkaConfig.KafkaTopicPrefix || !got.SkipTopicCreation || !got.TLS {
+		t.Errorf("Kafka publisher options were not copied: %+v", got)
+	}
+	if got.CAFile != kafkaConfig.KafkaCA {
+		t.Errorf("CAFile = %q, want %q", got.CAFile, kafkaConfig.KafkaCA)
+	}
+	if got.ClientCert != "/etc/gobmp/client.pem" || got.ClientKey != "/etc/gobmp/client-key.pem" {
+		t.Errorf("client paths were not trimmed: cert=%q key=%q", got.ClientCert, got.ClientKey)
 	}
 }
 
