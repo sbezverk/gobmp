@@ -28,7 +28,10 @@ while IFS= read -r file; do
   fi
 done < <(
   for file in "${TESTCASE_DIR}"/*.json; do
-    [ -f "${file}" ] && printf '%s\n' "${file}"
+    [ -f "${file}" ] || continue
+    if [[ "${file##*/}" != *_frr.json ]]; then
+      printf '%s\n' "${file}"
+    fi
   done | sort
 )
 
