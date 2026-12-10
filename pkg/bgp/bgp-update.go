@@ -57,8 +57,18 @@ func (up *Update) GetBGPLSAttribute() (*bgpls.NLRI, error) {
 			if up.BaseAttributes != nil && up.BaseAttributes.bgplsParsed != nil {
 				return up.BaseAttributes.bgplsParsed, nil
 			}
+			if up.BaseAttributes != nil && up.BaseAttributes.bgplsErr != nil {
+				return nil, up.BaseAttributes.bgplsErr
+			}
 			ls, err := bgpls.UnmarshalBGPLSNLRI(attr.Attribute)
 			if err != nil {
+				// RFC 9552 §8.2.2 Attribute Discard: producers publish the NLRI
+				// without attribute fields, except BGP-LS-SPF, which RFC 9815
+				// §7.1 treats as withdraw.
+				glog.Errorf("discarding BGP-LS Attribute: %v", err)
+				if up.BaseAttributes != nil {
+					up.BaseAttributes.bgplsErr = err
+				}
 				return nil, err
 			}
 			if up.BaseAttributes != nil {
