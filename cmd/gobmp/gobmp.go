@@ -31,6 +31,8 @@ var (
 	kafkaSkipTopicCreation string
 	kafkaTLS               bool
 	kafkaCA                string
+	kafkaClientCert        string
+	kafkaClientKey         string
 	natsSrv                string
 	natsMaxPendingAcks     int
 	natsAckTimeoutMs       int
@@ -62,6 +64,8 @@ func init() {
 	flag.StringVar(&kafkaSkipTopicCreation, "kafka-skip-topic-creation", "false", "When \"true\", skip Kafka Admin API topic creation on startup. Use with Kafka 4.0+ environments that reject CreateTopics, or clusters where the client lacks CreateTopics permission; pre-create topics before starting gobmp.")
 	flag.BoolVar(&kafkaTLS, "kafka-tls", false, "Use TLS when connecting to the Kafka broker. Required by brokers exposing a TLS-only listener (commonly :9094).")
 	flag.StringVar(&kafkaCA, "kafka-ca", "", "Path to a PEM CA bundle used to verify the Kafka broker certificate. Empty uses the system trust store. Only used with -kafka-tls.")
+	flag.StringVar(&kafkaClientCert, "kafka-client-cert", "", "Path to a PEM-encoded client certificate for Kafka Mutual TLS authentication. Only used with -kafka-tls.")
+	flag.StringVar(&kafkaClientKey, "kafka-client-key", "", "Path to the private key corresponding to the Kafka client certificate. Only used with -kafka-tls.")
 	flag.StringVar(&natsSrv, "nats-server", "", "URL to access NATS server")
 	flag.IntVar(&natsMaxPendingAcks, "nats-max-pending-acks", defaultNATSMaxPendingAcks, "Maximum NATS JetStream publishes awaiting acknowledgement; at the limit publishing waits, holding up the BMP connection")
 	flag.IntVar(&natsAckTimeoutMs, "nats-ack-timeout-ms", defaultNATSAckTimeoutMs, "Time in ms a NATS JetStream publish waits for its acknowledgement before it is logged as failed and the message dropped")
@@ -148,14 +152,7 @@ func main() {
 		if cfg.KafkaConfig == nil {
 			cfg.KafkaConfig = &config.KafkaConfig{}
 		}
-		kConfig := &kafka.Config{
-			ServerAddress:        cfg.KafkaConfig.KafkaSrv,
-			TopicRetentionTimeMs: strconv.Itoa(cfg.KafkaConfig.KafkaTpRetnTimeMs),
-			TopicPrefix:          cfg.KafkaConfig.KafkaTopicPrefix,
-			SkipTopicCreation:    cfg.KafkaConfig.SkipTopicCreation,
-			TLS:                  cfg.KafkaConfig.KafkaTLS,
-			CAFile:               cfg.KafkaConfig.KafkaCA,
-		}
+		kConfig := toKafkaPublisherConfig(cfg.KafkaConfig)
 		cfg.Publisher, err = kafka.NewKafkaPublisher(kConfig)
 		if err != nil {
 			fatal("failed to initialize Kafka publisher with error: %+v", err)
@@ -184,6 +181,19 @@ func main() {
 func defaultKafkaConfig() *config.KafkaConfig {
 	v, _ := strconv.Atoi(defaultKafkaTpRetnTimeMs)
 	return &config.KafkaConfig{KafkaTpRetnTimeMs: v}
+}
+
+func toKafkaPublisherConfig(c *config.KafkaConfig) *kafka.Config {
+	return &kafka.Config{
+		ServerAddress:        c.KafkaSrv,
+		TopicRetentionTimeMs: strconv.Itoa(c.KafkaTpRetnTimeMs),
+		TopicPrefix:          c.KafkaTopicPrefix,
+		SkipTopicCreation:    c.SkipTopicCreation,
+		TLS:                  c.KafkaTLS,
+		CAFile:               c.KafkaCA,
+		ClientCert:           strings.TrimSpace(c.KafkaClientCert),
+		ClientKey:            strings.TrimSpace(c.KafkaClientKey),
+	}
 }
 
 // defaultNATSConfig returns a NATSConfig pre-populated with the
@@ -368,6 +378,16 @@ func applyConfigOverrides(cfg *config.Config, fs *flag.FlagSet) error {
 				cfg.KafkaConfig = defaultKafkaConfig()
 			}
 			cfg.KafkaConfig.KafkaCA = kafkaCA
+		case "kafka-client-cert":
+			if cfg.KafkaConfig == nil {
+				cfg.KafkaConfig = defaultKafkaConfig()
+			}
+			cfg.KafkaConfig.KafkaClientCert = kafkaClientCert
+		case "kafka-client-key":
+			if cfg.KafkaConfig == nil {
+				cfg.KafkaConfig = defaultKafkaConfig()
+			}
+			cfg.KafkaConfig.KafkaClientKey = kafkaClientKey
 		case "bmp-raw":
 			if cfg.KafkaConfig == nil {
 				cfg.KafkaConfig = defaultKafkaConfig()

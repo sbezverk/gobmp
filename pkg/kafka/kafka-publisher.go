@@ -262,14 +262,18 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 	config.Version = sarama.V3_0_0_0
 
 	if kConfig.TLS {
-		tlsConfig, err := newTLSConfig(kConfig.CAFile)
+		tlsConfig, err := newTLSConfig(kConfig.CAFile, kConfig.ClientCert, kConfig.ClientKey)
 		if err != nil {
 			glog.Errorf("failed to build TLS config with error: %+v", err)
 			return nil, err
 		}
 		config.Net.TLS.Enable = true
 		config.Net.TLS.Config = tlsConfig
-		glog.V(5).Infof("Kafka TLS enabled (ca: %q)", kConfig.CAFile)
+		if kConfig.ClientCert != "" && kConfig.ClientKey != "" {
+			glog.V(5).Infof("Kafka Mutual TLS enabled (ca: %q), client cert: %q", kConfig.CAFile, kConfig.ClientCert)
+		} else {
+			glog.V(5).Infof("Kafka TLS enabled (ca: %q)", kConfig.CAFile)
+		}
 	}
 
 	kafkaSrvs := strings.Split(kConfig.ServerAddress, ",")
@@ -416,6 +420,21 @@ func validator(kConfig *Config) error {
 	if i < -1 {
 		return fmt.Errorf("kafka topic retention time can not be less than 0")
 	}
+	if kConfig.TLS {
+		// For Mutual TLS both must be provided, but if both are absent, then it is a normal TLS connection
+		if (kConfig.ClientCert != "") != (kConfig.ClientKey != "") {
+			return errors.New("kafka TLS is enabled both KafkaClientCert and KafkaClientKey both must be provided or both absent")
+		}
+	} else {
+		// If TLS is not enabled, neither KafkaClientCert nor KafkaClientKey should be provided
+		if kConfig.ClientCert != "" {
+			return errors.New("kafka TLS is not enabled but KafkaClientCert is provided")
+		}
+		if kConfig.ClientKey != "" {
+			return errors.New("kafka TLS is not enabled but KafkaClientKey is provided")
+		}
+	}
+
 	return nil
 }
 
