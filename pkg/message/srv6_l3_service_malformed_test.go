@@ -225,9 +225,9 @@ func TestMalformedSRv6ServiceTLVKeepsTheOperationOfVPNRoutes(t *testing.T) {
 								t.Errorf("producingWorker(%x) route = %s/%d RD %s, want %s/%d RD 65001:1",
 									tt.psid, got.Prefix, got.PrefixLen, got.VPNRD, wantPrefixes[afi][i], wantLengths[afi])
 							}
-							if got.PrefixSID != nil || got.BaseAttrs["prefix_sid"] != nil {
-								t.Errorf("producingWorker(%x) prefix_sid = %v and %v, want none",
-									tt.psid, got.PrefixSID, got.BaseAttrs["prefix_sid"])
+							if got.PrefixSID != nil || got.BaseAttrs["prefix_sid"] != nil || got.BaseAttrs["bgp_prefix_sid"] != nil {
+								t.Errorf("producingWorker(%x) prefix_sid, base_attrs = %v, %v, want no view of the Prefix-SID",
+									tt.psid, got.PrefixSID, got.BaseAttrs)
 							}
 						}
 					})
@@ -282,6 +282,40 @@ func TestMalformedSRv6ServiceTLVKeepsTheOperationOfLabeledUnicastRoutes(t *testi
 	}
 }
 
+// A malformed SRv6 Service TLV on unicast routes, which publish the Prefix-SID
+// in base_attrs only, leaves out both of its views there, the legacy
+// bgp_prefix_sid included. The routes keep the operation BMP conveyed.
+func TestMalformedSRv6ServiceTLVLeavesNoViewOnUnicastRoutes(t *testing.T) {
+	bad := srv6PrefixSIDValue(srv6InfoSubTLV(srv6InfoFixed()[:20]))
+	withdrawal := slices.Concat(benchV4Prefix(0), benchV4Prefix(1))
+	tests := []struct {
+		name   string
+		attrs  [][]byte
+		action string
+	}{
+		{"an announcement stays an announcement",
+			append(benchCommonAttrs(nil), benchMPReach(1, 1, benchV4NH, benchRepeat(2, benchV4Prefix))), "add"},
+		{"a withdrawal stays a withdrawal",
+			[][]byte{benchPathAttr(benchOptional, bgp.MP_UNREACH_NLRI, append([]byte{0x00, 0x01, 1}, withdrawal...))}, "del"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			attrs := append(slices.Clone(tt.attrs), benchPathAttr(benchOptionalTra, 40, bad))
+			payloads, diagnostics := srv6Publication(t, bmp.UnicastPrefixV4Msg, attrs)
+			if len(diagnostics) != 1 {
+				t.Errorf("producingWorker(%x) published %d attribute errors, want 1", bad, len(diagnostics))
+			}
+			for _, payload := range payloads {
+				got := decodeSRv6Route(t, payload)
+				if got.Action != tt.action || got.BaseAttrs["prefix_sid"] != nil || got.BaseAttrs["bgp_prefix_sid"] != nil {
+					t.Errorf("producingWorker(%x) action, base_attrs = %q, %v, want %q, no view of the Prefix-SID",
+						bad, got.Action, got.BaseAttrs, tt.action)
+				}
+			}
+		})
+	}
+}
+
 // srv6ServiceJSON is the published form of the SRv6 L3 Service TLV which
 // srv6PrefixSIDValue(srv6InfoSubTLV(srv6InfoFixed())) encodes.
 const srv6ServiceJSON = `"srv6_l3_service":{"sub_tlvs":{"1":[{"sid":"2001:db8:1:1::","endpoint_behavior":19}]}}`
@@ -329,6 +363,11 @@ func TestBadLabelIndexOrSRGBLengthDiscardsThePrefixSIDOfLabeledUnicastOnly(t *te
 					if !reflect.DeepEqual(got.PrefixSID, root) || !reflect.DeepEqual(gotBase, base) {
 						t.Errorf("producingWorker(%x) %s prefix_sid, base_attrs.prefix_sid = %v, %v, want %v, %v",
 							psid, family, got.PrefixSID, gotBase, root, base)
+					}
+					// Only the valid attribute keeps the legacy view.
+					if (got.BaseAttrs["bgp_prefix_sid"] != nil) != tt.luSID {
+						t.Errorf("producingWorker(%x) %s base_attrs.bgp_prefix_sid = %v, want published: %t",
+							psid, family, got.BaseAttrs["bgp_prefix_sid"], tt.luSID)
 					}
 				}
 			}
@@ -406,9 +445,9 @@ func TestPrefixSIDHoldingOnlyBadTLVLengthsIsOmitted(t *testing.T) {
 				t.Helper()
 				for _, payload := range payloads {
 					got := decodeSRv6Route(t, payload)
-					if got.Action != action || got.PrefixSID != nil || got.BaseAttrs["prefix_sid"] != nil {
-						t.Errorf("producingWorker(%x) %s action, prefix_sid, base_attrs.prefix_sid = %q, %v, %v, want %q, none, none",
-							tt.psid, family, got.Action, got.PrefixSID, got.BaseAttrs["prefix_sid"], action)
+					if got.Action != action || got.PrefixSID != nil || got.BaseAttrs["prefix_sid"] != nil || got.BaseAttrs["bgp_prefix_sid"] != nil {
+						t.Errorf("producingWorker(%x) %s action, prefix_sid, base_attrs = %q, %v, %v, want %q, no view of the Prefix-SID",
+							tt.psid, family, got.Action, got.PrefixSID, got.BaseAttrs, action)
 					}
 				}
 			}

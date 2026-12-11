@@ -21,8 +21,10 @@ func TestBaseAttributesPrefixSIDError(t *testing.T) {
 		name      string
 		attrs     [][]byte
 		wantError bool
-		wantSID   bool // prefix_sid is published
+		wantSID   bool // prefix_sid and bgp_prefix_sid are published
 	}{
+		// The legacy decoder accepts a Label-Index longer than seven octets.
+		{name: "a Label-Index of length eight is reported", attrs: [][]byte{prefixSID(0x01, 0x00, 0x08, 0, 0, 0, 0, 0, 0, 0, 0xa4)}, wantError: true},
 		{name: "a malformed L3 Service TLV is reported", attrs: [][]byte{badL3}, wantError: true},
 		{name: "a malformed L2 Service TLV is reported", attrs: [][]byte{badL2}, wantError: true},
 		{name: "a Label-Index of the wrong length is reported", attrs: [][]byte{shortLabelIndex}, wantError: true},
@@ -47,6 +49,9 @@ func TestBaseAttributesPrefixSIDError(t *testing.T) {
 			}
 			if (got.PrefixSID != nil) != tt.wantSID {
 				t.Errorf("UnmarshalBGPBaseAttributes(%x) prefix_sid = %+v, want published: %t", raw, got.PrefixSID, tt.wantSID)
+			}
+			if (got.BGPPrefixSID != nil) != tt.wantSID {
+				t.Errorf("UnmarshalBGPBaseAttributes(%x) bgp_prefix_sid = %+v, want published: %t", raw, got.BGPPrefixSID, tt.wantSID)
 			}
 		})
 	}

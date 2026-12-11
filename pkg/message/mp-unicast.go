@@ -84,12 +84,12 @@ func (p *producer) unicast(nlri bgp.MPNLRI, op int, ph *bmp.PerPeerHeader, updat
 	baseAttrs := update.BaseAttributes
 	if label {
 		psid, psidErr = update.GetAttrPrefixSID()
-		// RFC 8669 §6 discards a malformed attribute, with every view of it, for
-		// labeled unicast only, so the other routes of the UPDATE keep theirs.
+		// RFC 8669 §6 discards a malformed attribute for labeled unicast only, so
+		// this clears the prefix_sid left after a TLV length error on a copy, and
+		// the other routes of the UPDATE keep it.
 		if baseAttrs.PrefixSIDError() != nil {
 			discarded := *baseAttrs
 			discarded.PrefixSID = nil
-			discarded.BGPPrefixSID = nil
 			baseAttrs = &discarded
 		}
 	}

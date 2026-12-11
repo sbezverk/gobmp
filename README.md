@@ -701,9 +701,10 @@ The routes of the UPDATE keep their operation, announcements as `add` and
 withdrawals as `del`, as the router conveyed them in BMP; treat-as-withdraw is
 the action of the router that received the UPDATE. An attribute which cannot be
 parsed or holds a malformed SRv6 Service TLV is left out of `prefix_sid` and
-`base_attrs.prefix_sid`. On labeled unicast routes, any Prefix-SID error,
-including an invalid Label-Index or Originator SRGB length, discards the whole
-attribute, so `base_attrs.bgp_prefix_sid` is left out too (RFC 8669 §6). The exception is MUP ISD and
+`base_attrs.prefix_sid`. Any Prefix-SID error leaves `base_attrs.bgp_prefix_sid`
+out of every route, so the malformed value is not published. On labeled unicast
+routes, any Prefix-SID error, including an invalid Label-Index or Originator
+SRGB length, discards the whole attribute (RFC 8669 §6). The exception is MUP ISD and
 DSD announcements whose Prefix-SID is dropped, malformed or empty: they are
 still not published, as before. Consumers must not change
 route state from this topic. A Prefix-SID embedded in an ATTR_SET is not

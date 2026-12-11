@@ -519,6 +519,10 @@ func unmarshalBaseAttrsFromSlice(attrs []PathAttribute, as4hint *bool) (*BaseAtt
 			baseAttr.PrefixSID, err = prefixsid.UnmarshalBGPAttrPrefixSID(b)
 			if err != nil {
 				baseAttr.prefixSIDErr = err
+				// The legacy decoder keeps TLVs the error is about (an SRv6
+				// Service TLV as an unknown value, an overlong Label-Index), so
+				// it is not published; the diagnostic topic reports the error.
+				baseAttr.BGPPrefixSID = nil
 				glog.Errorf("failed to unmarshal Prefix-SID attribute with error: %+v", err)
 			}
 		case 128:
