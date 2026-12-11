@@ -270,6 +270,30 @@ func TestPeerIdentity_ChangedPeerUpUpdatesCache(t *testing.T) {
 	}
 }
 
+func TestPeerIdentity_PeerUpRouteRolesUpdateCache(t *testing.T) {
+	p := NewProducer(&mockPublisher{}, false).(*producer)
+	peerUp := buildPeerUpMessage(t, "192.168.1.1")
+	peerUp.SentOpen.Capabilities = bgp.Capability{
+		9: []*bgp.CapabilityData{{Value: []byte{byte(bgp.BGPRoleProvider)}}},
+	}
+	peerUp.ReceivedOpen.Capabilities = bgp.Capability{
+		9: []*bgp.CapabilityData{{Value: []byte{byte(bgp.BGPRoleCustomer)}}},
+	}
+	ph := makePeerHeader(t, bmp.PeerType0, 0x00)
+	p.producingWorker(bmp.Message{PeerHeader: ph, Payload: peerUp, SpeakerIP: "10.2.1.3"})
+
+	peer, ok := p.identities[ph.PeerIdentity()]
+	if !ok {
+		t.Fatal("peer identity was not cached")
+	}
+	if peer.LocalRouteRole == nil || *peer.LocalRouteRole != bgp.BGPRoleProvider {
+		t.Errorf("LocalRouteRole = %v, want Provider", peer.LocalRouteRole)
+	}
+	if peer.PeerRouteRole == nil || *peer.PeerRouteRole != bgp.BGPRoleCustomer {
+		t.Errorf("PeerRouteRole = %v, want Customer", peer.PeerRouteRole)
+	}
+}
+
 // buildPeerUpMessage constructs a minimal PeerUpMessage for testing.
 func buildPeerUpMessage(t *testing.T, localIP string) *bmp.PeerUpMessage {
 	t.Helper()

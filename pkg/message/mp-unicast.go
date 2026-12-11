@@ -41,19 +41,21 @@ func (p *producer) unicast(nlri bgp.MPNLRI, op int, ph *bmp.PerPeerHeader, updat
 	if len(u.NLRI) == 0 {
 		afi, safi := mpFamily(nlri)
 		prfx := &UnicastPrefix{
-			Action:      operation,
-			RouterHash:  ph.Identity.RouterHash,
-			RouterIP:    ph.Identity.RouterIP,
-			PeerHash:    ph.GetPeerHash(),
-			RemoteBGPID: ph.GetPeerBGPIDString(),
-			PeerIP:      ph.GetPeerAddrString(),
-			PeerASN:     ph.PeerAS,
-			Timestamp:   ph.GetPeerTimestamp(),
-			PeerType:    uint8(ph.PeerType),
-			IsEOR:       true,
-			AFI:         afi,
-			SAFI:        safi,
-			IsIPv4:      !nlri.IsIPv6NLRI(),
+			Action:         operation,
+			RouterHash:     ph.Identity.RouterHash,
+			RouterIP:       ph.Identity.RouterIP,
+			PeerHash:       ph.GetPeerHash(),
+			RemoteBGPID:    ph.GetPeerBGPIDString(),
+			PeerIP:         ph.GetPeerAddrString(),
+			PeerASN:        ph.PeerAS,
+			Timestamp:      ph.GetPeerTimestamp(),
+			PeerType:       uint8(ph.PeerType),
+			IsEOR:          true,
+			AFI:            afi,
+			SAFI:           safi,
+			IsIPv4:         !nlri.IsIPv6NLRI(),
+			LocalRouteRole: ph.Identity.LocalRouteRole,
+			PeerRouteRole:  ph.Identity.PeerRouteRole,
 		}
 		prfx.IsNexthopIPv4 = prfx.IsIPv4
 		if f, err := ph.IsAdjRIBInPost(); err == nil {
@@ -100,6 +102,8 @@ func (p *producer) unicast(nlri bgp.MPNLRI, op int, ph *bmp.PerPeerHeader, updat
 			BaseAttributes: update.BaseAttributes,
 			AFI:            afi,
 			SAFI:           safi,
+			LocalRouteRole: ph.Identity.LocalRouteRole,
+			PeerRouteRole:  ph.Identity.PeerRouteRole,
 		}
 		if f, err := ph.IsAdjRIBInPost(); err == nil {
 			prfx.IsAdjRIBInPost = f

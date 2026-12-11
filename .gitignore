@@ -25,3 +25,4 @@ rfc-test-output.txt
 pkg/bmp/CLAUDE.md
 pkg/message/CLAUDE.md
 build/unicastv4-bgp/certs/
+cmd/validator_v2/testbed/frr/certs/

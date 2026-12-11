@@ -12,6 +12,7 @@ import (
 
 	"github.com/golang/glog"
 	"github.com/sbezverk/gobmp/pkg/base"
+	"github.com/sbezverk/gobmp/pkg/bgp"
 	"github.com/sbezverk/tools"
 )
 
@@ -311,13 +312,15 @@ func (p *PerPeerHeader) PeerIdentity() string {
 
 // PeerIdentity holds information about the peer's identity extracted from the BMP PeerUP message.
 type PeerIdentity struct {
-	SpeakerIP   string
-	SpeakerHash string
-	RouterIP    string
-	RouterHash  string
-	PeerIP      string
-	PeerHash    string
-	IsLocRIB    bool
+	SpeakerIP      string
+	SpeakerHash    string
+	RouterIP       string
+	RouterHash     string
+	PeerIP         string
+	PeerHash       string
+	IsLocRIB       bool
+	LocalRouteRole *bgp.BGPRole
+	PeerRouteRole  *bgp.BGPRole
 }
 
 func (p PeerIdentity) String() string {

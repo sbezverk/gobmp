@@ -114,7 +114,7 @@ jobs:
           go-version: [1.26.x]
     runs-on: ${{ matrix.os }}
     env:
-      BGPINJECTOR_IMAGE: ghcr.io/sbezverk/bgpinjector:0.3.0
+      BGPINJECTOR_IMAGE: ghcr.io/sbezverk/bgpinjector:0.4.1
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7
@@ -301,10 +301,10 @@ jobs:
             --api-srv=http://127.0.0.1:8080 \
             --kafka-srv=kafka:9094 \
             --kafka-tls \
-            --kafka-ca=./build/unicastv4-bgp/certs/ca.crt \
-            --kafka-client-cert=./build/unicastv4-bgp/certs/client.crt \
-            --kafka-client-key=./build/unicastv4-bgp/certs/client.key \
-            --test-file=./cmd/validator_v2/testcases/ipv4_ipv6_vpnv4_vpnv6/ipv4_unicast_announce_frr.json \
+            --kafka-ca=./cmd/validator_v2/testbed/frr/certs/ca.crt \
+            --kafka-client-cert=./cmd/validator_v2/testbed/frr/certs/client.crt \
+            --kafka-client-key=./cmd/validator_v2/testbed/frr/certs/client.key \
+            --test-file=./cmd/validator_v2/testcases/ipv4_ipv6_vpnv4_vpnv6_route_role/ipv4_unicast_announce_frr.json \
             --v=3
         continue-on-error: true
       - name: Check on failures
@@ -332,7 +332,7 @@ jobs:
           path: /tmp/logs/single-kafka-frr/
       - name: cleanup unicast v4 integration test on a single node kafka
         if: always()
-        run: docker compose -f ./build/unicastv4-bgp/test_bed_single_kafka_frr.yaml down
+        run: docker compose -f ./cmd/validator_v2/testbed/frr/test_bed_single_kafka_frr.yaml down
 
   # ==============================================================================
   # Validator v2 Integration Tests (bgpinjector-driven)

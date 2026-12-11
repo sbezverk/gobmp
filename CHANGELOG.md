@@ -4,6 +4,12 @@ Message updates and major project changes should be documented here.
 
 ## [Unreleased]
 
+### 2026-12-11
+
+#### Added
+
+- BGP Role capability support (RFC 9234): IPv4/IPv6 unicast and VPNv4/VPNv6 route messages now include `local_route_role` and `peer_route_role` when both peers advertise compatible roles. Invalid role values, conflicting duplicate Role capabilities, and incompatible peer roles are rejected; identical duplicate capabilities are collapsed
+
 ### 2026-11-27
 
 #### Fixed

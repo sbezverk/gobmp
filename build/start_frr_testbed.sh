@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-compose_file=./build/unicastv4-bgp/test_bed_single_kafka_frr.yaml
+compose_file=./cmd/validator_v2/testbed/frr/test_bed_single_kafka_frr.yaml
 
 assert_collector_absent() {
     local collector

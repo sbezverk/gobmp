@@ -230,6 +230,7 @@ func (p *producer) replayPrePeerUp() {
 func (p *producer) producingWorker(msg bmp.Message) {
 	switch obj := msg.Payload.(type) {
 	case *bmp.PeerUpMessage:
+		pu := obj
 		var peer bmp.PeerIdentity
 		var peerExists bool
 		if msg.PeerHeader != nil {
@@ -253,6 +254,21 @@ func (p *producer) producingWorker(msg bmp.Message) {
 				}
 				if p.speakerID.RouterIP == "" || !isSpecificAddress(p.speakerID.RouterIP) {
 					p.speakerID = peer
+				}
+				// Check if Peer Up message carries Route Roles Capability in BGP Open Sent and Received
+				// and if Route Roles are compatible, update the peer identity accordingly
+				if pu.SentOpen != nil && pu.ReceivedOpen != nil {
+					sentRole, ok := pu.SentOpen.BGPRoleCapability()
+					if ok {
+						receivedRole, ok := pu.ReceivedOpen.BGPRoleCapability()
+						if ok {
+							if sentRole.IsCompatible(receivedRole) {
+								peer.LocalRouteRole = &sentRole
+								peer.PeerRouteRole = &receivedRole
+								p.identities[peerID] = peer
+							}
+						}
+					}
 				}
 				p.identityLock.Unlock()
 			}
