@@ -230,11 +230,7 @@ func (p *producer) replayPrePeerUp() {
 func (p *producer) producingWorker(msg bmp.Message) {
 	switch obj := msg.Payload.(type) {
 	case *bmp.PeerUpMessage:
-		pu, ok := msg.Payload.(*bmp.PeerUpMessage)
-		if !ok {
-			glog.Errorf("failed to produce peer message, unexpected message type: %+v", msg.Payload)
-			return
-		}
+		pu := obj
 		var peer bmp.PeerIdentity
 		var peerExists bool
 		if msg.PeerHeader != nil {
