@@ -125,5 +125,19 @@ func UnmarshalPeerUpMessage(b []byte, isIPv6 bool) (*PeerUpMessage, error) {
 		}
 		pu.Information = tlvs
 	}
+	// BGP Open message can carry Route Role capability, which should be validated for
+	// compatibility in both Sent Open and Received Open messages if present.
+	if pu.SentOpen != nil && pu.ReceivedOpen != nil {
+		sentRole, ok := pu.SentOpen.BGPRoleCapability()
+		if ok {
+			receivedRole, ok := pu.ReceivedOpen.BGPRoleCapability()
+			if ok {
+				if !sentRole.IsCompatible(receivedRole) {
+					return nil, fmt.Errorf("incompatible BGP Route Role capabilities: sent %s, received %s", sentRole.String(), receivedRole.String())
+				}
+			}
+		}
+	}
+
 	return pu, nil
 }

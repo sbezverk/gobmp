@@ -77,6 +77,36 @@ func (r BGPRole) String() string {
 	}
 }
 
+func (r BGPRole) IsEqual(other BGPRole) bool {
+	return r == other
+}
+
+func (r BGPRole) Validate() error {
+	switch r {
+	case BGPRoleProvider, BGPRoleRS, BGPRoleRSClient, BGPRoleCustomer, BGPRolePeer:
+		return nil
+	default:
+		return fmt.Errorf("invalid BGP Role: %d", r)
+	}
+}
+
+func (r BGPRole) IsCompatible(other BGPRole) bool {
+	switch r {
+	case BGPRoleProvider:
+		return other == BGPRoleCustomer
+	case BGPRoleRS:
+		return other == BGPRoleRSClient
+	case BGPRoleRSClient:
+		return other == BGPRoleRS
+	case BGPRoleCustomer:
+		return other == BGPRoleProvider
+	case BGPRolePeer:
+		return other == BGPRolePeer
+	default:
+		return false
+	}
+}
+
 func getAFISAFIString(afi uint16, safi uint8) string {
 	var afiStr, safiStr string
 	switch afi {
@@ -116,6 +146,7 @@ func UnmarshalBGPCapability(b []byte) (Capability, error) {
 	if len(b) == 0 {
 		return caps, nil
 	}
+	unique := make(map[uint8]bool)
 	for p := 0; p < len(b); {
 		code := b[p]
 		if p+2 > len(b) {
@@ -154,7 +185,26 @@ func UnmarshalBGPCapability(b []byte) (Capability, error) {
 			if length != 1 {
 				return nil, fmt.Errorf("invalid BGP Role capability (code 9) length %d at offset %d, expected 1", length, capStart)
 			}
-			capData.Description += " : " + BGPRole(capData.Value[0]).String()
+			// RFC allows duplicates but only if Route role carries the same value
+			if _, ok := unique[capData.Value[0]]; !ok {
+				unique[capData.Value[0]] = true
+				// Validate the BGP Role value according to RFC 9234.
+				if err := BGPRole(capData.Value[0]).Validate(); err != nil {
+					return nil, fmt.Errorf("invalid BGP Role capability (code 9) at offset %d: %v", capStart, err)
+				}
+				capData.Description += " : " + BGPRole(capData.Value[0]).String()
+				c, ok := caps[code]
+				if !ok {
+					c = make([]*CapabilityData, 0)
+				}
+				c = append(c, capData)
+				caps[code] = c
+			}
+			if len(unique) > 1 {
+				return nil, fmt.Errorf("duplicate BGP Role capability (code 9) at offset %d with different values", capStart)
+			}
+			p += int(length)
+			continue
 		}
 		c, ok := caps[code]
 		if !ok {

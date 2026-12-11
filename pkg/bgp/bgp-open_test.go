@@ -251,7 +251,21 @@ func TestBGPRoleCapability(t *testing.T) {
 			expectOK:   false,
 		},
 		{
-			name: "duplicate role capability",
+			name: "identical duplicate role capability is deduplicated",
+			openMsgRaw: []byte{
+				0x00, 0x1D, 0x01, 0x04, 0xFD, 0xE8, 0x00, 0x5A, 0x0A, 0x00, 0x00, 0x01,
+				0x10,
+				0x02, 0x0E,
+				0x09, 0x01, 0x00, // BGP Role: Provider
+				0x09, 0x01, 0x00, // Identical duplicate is collapsed
+				0x41, 0x04, 0x00, 0x00, 0xFD, 0xE8,
+				0x02, 0x00,
+			},
+			expectRole: BGPRoleProvider,
+			expectOK:   true,
+		},
+		{
+			name: "conflicting duplicate role capability is rejected",
 			openMsgRaw: []byte{
 				0x00, 0x1D, 0x01, 0x04, 0xFD, 0xE8, 0x00, 0x5A, 0x0A, 0x00, 0x00, 0x01,
 				0x10,       // OptParamLen=16
@@ -261,8 +275,7 @@ func TestBGPRoleCapability(t *testing.T) {
 				0x41, 0x04, 0x00, 0x00, 0xFD, 0xE8,
 				0x02, 0x00,
 			},
-			expectRole: BGPRole(0), // ambiguous: two code-9 entries
-			expectOK:   false,
+			fail: true,
 		},
 		{
 			name: "invalid role capability length 0",
@@ -283,6 +296,18 @@ func TestBGPRoleCapability(t *testing.T) {
 				0x0E,
 				0x02, 0x0C,
 				0x09, 0x02, 0x00, 0x03, // BGP Role: code=9, length=2 (invalid)
+				0x41, 0x04, 0x00, 0x00, 0xFD, 0xE8,
+				0x02, 0x00,
+			},
+			fail: true,
+		},
+		{
+			name: "invalid role value",
+			openMsgRaw: []byte{
+				0x00, 0x1A, 0x01, 0x04, 0xFD, 0xE8, 0x00, 0x5A, 0x0A, 0x00, 0x00, 0x01,
+				0x0D,
+				0x02, 0x0B,
+				0x09, 0x01, 0x05, // Role values 5 and above are invalid
 				0x41, 0x04, 0x00, 0x00, 0xFD, 0xE8,
 				0x02, 0x00,
 			},
@@ -309,6 +334,46 @@ func TestBGPRoleCapability(t *testing.T) {
 				t.Fatalf("expected role=%v, got role=%v", tt.expectRole, role)
 			}
 		})
+	}
+}
+
+func TestBGPRoleValidationAndCompatibility(t *testing.T) {
+	roles := []BGPRole{BGPRoleProvider, BGPRoleRS, BGPRoleRSClient, BGPRoleCustomer, BGPRolePeer}
+	for _, role := range roles {
+		if err := role.Validate(); err != nil {
+			t.Errorf("Validate(%s) returned unexpected error: %v", role, err)
+		}
+		if !role.IsEqual(role) {
+			t.Errorf("IsEqual(%s) = false, want true", role)
+		}
+	}
+	if err := BGPRole(5).Validate(); err == nil {
+		t.Error("Validate(5) succeeded, want invalid-role error")
+	}
+	if BGPRoleProvider.IsEqual(BGPRoleCustomer) {
+		t.Error("Provider and Customer roles compare equal")
+	}
+
+	tests := []struct {
+		local, remote BGPRole
+		want          bool
+	}{
+		{BGPRoleProvider, BGPRoleCustomer, true},
+		{BGPRoleCustomer, BGPRoleProvider, true},
+		{BGPRoleRS, BGPRoleRSClient, true},
+		{BGPRoleRSClient, BGPRoleRS, true},
+		{BGPRolePeer, BGPRolePeer, true},
+		{BGPRoleProvider, BGPRoleProvider, false},
+		{BGPRoleRS, BGPRoleRS, false},
+		{BGPRoleRSClient, BGPRoleRSClient, false},
+		{BGPRoleCustomer, BGPRoleCustomer, false},
+		{BGPRoleProvider, BGPRolePeer, false},
+		{BGPRole(5), BGPRoleCustomer, false},
+	}
+	for _, tt := range tests {
+		if got := tt.local.IsCompatible(tt.remote); got != tt.want {
+			t.Errorf("IsCompatible(%s, %s) = %t, want %t", tt.local, tt.remote, got, tt.want)
+		}
 	}
 }
 
