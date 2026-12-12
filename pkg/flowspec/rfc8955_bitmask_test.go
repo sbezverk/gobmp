@@ -115,6 +115,13 @@ func TestGenericSpec_PublishesBitmaskAsGreaterThanEqual(t *testing.T) {
 		if string(b) != want {
 			t.Errorf("type %d published %s, want %s", specType, b, want)
 		}
+		byValue, err := json.Marshal(*g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(byValue) != want {
+			t.Errorf("type %d published by value %s, want %s", specType, byValue, want)
+		}
 		if !op.NotBit || !op.MatchBit || op.GTBit || op.EQBit {
 			t.Fatalf("marshal changed the operator: %+v", *op)
 		}

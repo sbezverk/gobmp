@@ -789,8 +789,9 @@ func (t *GenericSpec) unmarshalNumericJSON(b []byte) error {
 
 // MarshalJSON returns a binary representation of FlowSPec GenericSpec. TCP
 // flags (type 9) and fragment (type 12) operators keep the published schema:
-// the NOT bit is written as greater_than and the Match bit as equal.
-func (t *GenericSpec) MarshalJSON() ([]byte, error) {
+// the NOT bit is written as greater_than and the Match bit as equal. The value
+// receiver keeps that schema when a GenericSpec is marshalled by value.
+func (t GenericSpec) MarshalJSON() ([]byte, error) {
 	opVal := t.OpVal
 	if isBitmaskSpec(t.SpecType) {
 		opVal = publishedBitmaskOpVal(t.OpVal)
