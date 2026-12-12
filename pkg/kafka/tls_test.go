@@ -95,7 +95,7 @@ func TestNewTLSConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, err := newTLSConfig(tt.caFile)
+			cfg, err := newTLSConfig(tt.caFile, "", "")
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("expected an error, got nil (cfg=%v)", cfg)
@@ -120,4 +120,129 @@ func TestNewTLSConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNewTLSConfigClientCertificate(t *testing.T) {
+	dir := t.TempDir()
+	certPEM, keyPEM, _ := newTestClientIdentity(t)
+	otherCertPEM, otherKeyPEM, _ := newTestClientIdentity(t)
+	write := func(name string, data []byte) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return path
+	}
+	certFile := write("client-cert.pem", certPEM)
+	keyFile := write("client-key.pem", keyPEM)
+	otherCertFile := write("other-client-cert.pem", otherCertPEM)
+	otherKeyFile := write("other-client-key.pem", otherKeyPEM)
+
+	t.Run("loads client identity with system broker roots", func(t *testing.T) {
+		cfg, err := newTLSConfig("", certFile, keyFile)
+		if err != nil {
+			t.Fatalf("newTLSConfig: %v", err)
+		}
+		if cfg.RootCAs != nil {
+			t.Error("RootCAs is set, want system trust store")
+		}
+		if len(cfg.Certificates) != 1 {
+			t.Fatalf("Certificates = %d, want 1", len(cfg.Certificates))
+		}
+		if len(cfg.Certificates[0].Certificate) != 1 {
+			t.Errorf("client certificate chain has %d certificates, want 1", len(cfg.Certificates[0].Certificate))
+		}
+	})
+
+	t.Run("loads client identity with custom broker roots", func(t *testing.T) {
+		brokerCA := write("broker-ca.pem", selfSignedCAPEM(t))
+		cfg, err := newTLSConfig(brokerCA, certFile, keyFile)
+		if err != nil {
+			t.Fatalf("newTLSConfig: %v", err)
+		}
+		if cfg.RootCAs == nil {
+			t.Error("RootCAs is nil, want custom broker CA pool")
+		}
+		if len(cfg.Certificates) != 1 {
+			t.Fatalf("Certificates = %d, want 1", len(cfg.Certificates))
+		}
+	})
+
+	t.Run("rejects certificate without key", func(t *testing.T) {
+		if _, err := newTLSConfig("", certFile, ""); err == nil {
+			t.Fatal("newTLSConfig succeeded with only a client certificate")
+		}
+	})
+
+	t.Run("rejects key without certificate", func(t *testing.T) {
+		if _, err := newTLSConfig("", "", keyFile); err == nil {
+			t.Fatal("newTLSConfig succeeded with only a client key")
+		}
+	})
+
+	t.Run("rejects unreadable client certificate", func(t *testing.T) {
+		if _, err := newTLSConfig("", filepath.Join(dir, "missing.pem"), keyFile); err == nil {
+			t.Fatal("newTLSConfig succeeded with a missing client certificate")
+		}
+	})
+
+	t.Run("rejects mismatched certificate and key", func(t *testing.T) {
+		if _, err := newTLSConfig("", certFile, otherKeyFile); err == nil {
+			t.Fatal("newTLSConfig succeeded with a mismatched client key")
+		}
+		if _, err := newTLSConfig("", otherCertFile, otherKeyFile); err != nil {
+			t.Fatalf("control pair should be valid: %v", err)
+		}
+	})
+}
+
+// newTestClientIdentity returns a client certificate and private key signed by
+// a test CA, along with the CA certificate PEM for a TLS server's ClientCAs.
+func newTestClientIdentity(t *testing.T) (certPEM, keyPEM, caPEM []byte) {
+	t.Helper()
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate client CA key: %v", err)
+	}
+	caTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(100),
+		Subject:               pkix.Name{CommonName: "gobmp-test-client-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatalf("create client CA certificate: %v", err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatalf("parse client CA certificate: %v", err)
+	}
+	clientKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate client key: %v", err)
+	}
+	clientTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(101),
+		Subject:      pkix.Name{CommonName: "gobmp-test-client"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	clientDER, err := x509.CreateCertificate(rand.Reader, clientTemplate, caCert, &clientKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatalf("create client certificate: %v", err)
+	}
+	clientKeyDER, err := x509.MarshalECPrivateKey(clientKey)
+	if err != nil {
+		t.Fatalf("marshal client key: %v", err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: clientDER}),
+		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: clientKeyDER}),
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
 }
