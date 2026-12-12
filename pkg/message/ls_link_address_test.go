@@ -174,8 +174,8 @@ func TestPublishedLSLinkAddresses(t *testing.T) {
 				t.Fatalf("message type = %d, want %d", got.msgType, bmp.LSLinkMsg)
 			}
 			// The broker key stays the router hash and ls_link carries no route hash.
-			if string(got.key) != peerHeader.Identity.RouterHash || len(got.key) == 0 {
-				t.Errorf("broker key = %q, want router hash %q", got.key, peerHeader.Identity.RouterHash)
+			if string(got.hash) != peerHeader.Identity.RouterHash || len(got.hash) == 0 {
+				t.Errorf("broker key = %q, want router hash %q", got.hash, peerHeader.Identity.RouterHash)
 			}
 			var payload map[string]any
 			if err := json.Unmarshal(got.payload, &payload); err != nil {
