@@ -278,6 +278,15 @@ func TestNewKafkaPublisher_SkipTopicCreationOptionalTopics(t *testing.T) {
 				t.Fatalf("NewKafkaPublisher with SkipTopicCreation=true: %v", err)
 			}
 			defer pub.Stop()
+			metadataRequests := 0
+			for _, rr := range mb.History() {
+				if _, ok := rr.Request.(*sarama.MetadataRequest); ok {
+					metadataRequests++
+				}
+			}
+			if metadataRequests != 1 {
+				t.Errorf("metadata requests at startup = %d, want 1", metadataRequests)
+			}
 
 			got := publishedTopics(t, pub.(*publisher))
 
