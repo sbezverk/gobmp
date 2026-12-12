@@ -16,6 +16,7 @@ printf '%s\n' "$*" >> "$FAKE_DOCKER_STATE/commands.log"
 case "$1" in
     compose)
         case " $* " in
+            *" run --rm --no-deps kafka-cert-init "*) ;;
             *" ps "*)
                 if [[ "$FAKE_DOCKER_CASE" == existing_collector || -e "$FAKE_DOCKER_STATE/collector" ]]; then
                     echo collector-id
@@ -55,8 +56,6 @@ case "$1" in
                 fi
                 if [[ "$FAKE_DOCKER_CASE" == missing_daemon && "$2" == frr-1 ]]; then
                     echo "  zebra Down"
-                elif [[ "$FAKE_DOCKER_CASE" == second_router_down && "$2" == frr-2 ]]; then
-                    echo "  zebra Down"
                 elif [[ "$FAKE_DOCKER_CASE" == stale_logs_live_down ]]; then
                     echo "  zebra Down"
                 else
@@ -74,13 +73,9 @@ case "$1" in
                 if [[ "$FAKE_DOCKER_CASE" == parse_error ]]; then
                     echo "not-json"
                 else
-                    peer=192.168.100.12
-                    [[ "$2" != frr-2 ]] || peer=192.168.100.11
-                    state=Established
-                    if [[ "$FAKE_DOCKER_CASE" == second_bgp_down && "$2" == frr-2 ]]; then
-                        state=Active
-                    fi
-                    printf '{"peers":{"%s":{"state":"%s"}}}\n' "$peer" "$state"
+                    injector_state=Established
+                    [[ "$FAKE_DOCKER_CASE" != injector_bgp_down ]] || injector_state=Active
+                    printf '{"peers":{"10.2.1.5":{"state":"%s"}}}\n' "$injector_state"
                 fi
                 ;;
             *) exit 2 ;;
@@ -95,7 +90,7 @@ case "$1" in
         if [[ "$FAKE_DOCKER_CASE" == identity_changed && "$count" == 2 ]]; then
             first=recreated-frr-1-id
         fi
-        printf '%s 2026-10-31T09:00:00Z 0\n' "$first" frr-2-id
+        printf '%s 2026-10-31T09:00:00Z 0\n' "$first"
         ;;
     logs)
         # Old readiness used historical logs. They can look healthy while live
@@ -129,11 +124,12 @@ if [[ $(cat "$scratch/healthy/exit") != 0 || ! -e "$scratch/healthy/collector" ]
     echo "healthy startup did not start the collector" >&2
     exit 1
 fi
-grep -Fq -- "up --detach --no-deps zoo kafka frr-1 frr-2" "$scratch/healthy/commands.log"
+grep -Fq -- "run --rm --no-deps kafka-cert-init" "$scratch/healthy/commands.log"
+grep -Fq -- "up --detach --no-deps zoo kafka frr-1 bgpinjector" "$scratch/healthy/commands.log"
 grep -Fq -- "up --detach --no-deps --no-recreate gobmp" "$scratch/healthy/commands.log"
 [[ $(cat "$scratch/healthy/inspects") == 2 ]]
 
-for name in missing_daemon absent_daemon second_router_down stale_logs_live_down startup_phase restart_pending second_bgp_down command_error parse_error blocked_query; do
+for name in missing_daemon absent_daemon stale_logs_live_down startup_phase restart_pending injector_bgp_down command_error parse_error blocked_query; do
     run_case "$name" 1s build/start_frr_testbed.sh
     if [[ $(cat "$scratch/$name/exit") != 124 || -e "$scratch/$name/collector" ]]; then
         cat "$scratch/$name/output.log" >&2
