@@ -311,14 +311,28 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 		}
 	} else {
 		glog.Infof("Kafka topic creation skipped; topics must be pre-created before publishing")
+	}
+	client, err := sarama.NewClient(kafkaSrvs, config)
+	if err != nil {
+		glog.Errorf("New Kafka publisher failed to create client with error: %+v", err)
+		return nil, err
+	}
+	if kConfig.SkipTopicCreation {
+		// NewClient has already read the metadata of all topics.
+		existing, err := client.Topics()
+		if err != nil {
+			_ = client.Close()
+			return nil, fmt.Errorf("list topics: %w", err)
+		}
 		topic := WithTopicPrefix(kConfig.TopicPrefix, RouteMirrorErrorMessageTopic)
-		if err := checkTopicExists(kafkaSrvs, config, topic); err != nil {
-			glog.Errorf("Optional topic %s is not available, its messages will be dropped: %+v", topic, err)
+		if !slices.Contains(existing, topic) {
+			glog.Errorf("Optional topic %s does not exist, its messages will be dropped", topic)
 			routeMirrorErrorUnavailable = true
 		}
 	}
-	producer, err := sarama.NewAsyncProducer(kafkaSrvs, config)
+	producer, err := sarama.NewAsyncProducerFromClient(client)
 	if err != nil {
+		_ = client.Close()
 		glog.Errorf("New Kafka publisher failed to start new async producer with error: %+v", err)
 		return nil, err
 	}
@@ -336,6 +350,10 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 				if err := producer.Close(); err != nil {
 					glog.Errorf("failed to close Kafka producer: %v", err)
 				}
+				// The producer does not close a client it was given.
+				if err := client.Close(); err != nil {
+					glog.Errorf("failed to close Kafka client: %v", err)
+				}
 				return
 			}
 		}
@@ -352,27 +370,6 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 
 		routeMirrorErrorUnavailable: routeMirrorErrorUnavailable,
 	}, nil
-}
-
-// checkTopicExists reports an error when the metadata of all topics cannot be
-// read or does not list topic. It never creates the topic.
-func checkTopicExists(addrs []string, config *sarama.Config, topic string) error {
-	client, err := sarama.NewClient(addrs, config)
-	if err != nil {
-		return fmt.Errorf("create client: %w", err)
-	}
-	defer func() { _ = client.Close() }()
-	if err := client.RefreshMetadata(); err != nil {
-		return fmt.Errorf("refresh metadata: %w", err)
-	}
-	topics, err := client.Topics()
-	if err != nil {
-		return fmt.Errorf("list topics: %w", err)
-	}
-	if !slices.Contains(topics, topic) {
-		return errors.New("topic does not exist")
-	}
-	return nil
 }
 
 func validator(kConfig *Config) error {

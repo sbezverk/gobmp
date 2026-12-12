@@ -240,6 +240,15 @@ func TestNewKafkaPublisher_SkipTopicCreationRouteMirrorErrorTopic(t *testing.T) 
 				t.Fatalf("NewKafkaPublisher with SkipTopicCreation=true: %v", err)
 			}
 			defer pub.Stop()
+			metadataRequests := 0
+			for _, rr := range mb.History() {
+				if _, ok := rr.Request.(*sarama.MetadataRequest); ok {
+					metadataRequests++
+				}
+			}
+			if metadataRequests != 1 {
+				t.Errorf("metadata requests at startup = %d, want 1", metadataRequests)
+			}
 			p := pub.(*publisher)
 			input := make(chan *sarama.ProducerMessage, 4)
 			p.producer = inputOnlyProducer{input: input}
