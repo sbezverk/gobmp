@@ -11,6 +11,11 @@ Message updates and major project changes should be documented here.
 - SRv6 SID Structure TLV 1252 (RFC 9514 §8) with a length other than 4 is rejected. A value shorter than 4 octets previously crashed the process
 - A malformed SRv6 TLV (1038, 1106, 1162, 1250, 1251, 1252, or a sub-TLV of 1107/1108) in a BGP-LS Attribute now discards the whole attribute, with an error log naming the TLV, instead of publishing the other fields without it. RFC 9552 §8.2.2 requires this for invalid sub-TLV lengths; a wrong value length is discarded the same way so consumers never see a partial set of SIDs. The NLRI is still published without attribute fields, except BGP-LS-SPF, where it is treated as withdraw (RFC 9815 §7.1)
 - BGP-LS link messages dropped the IPv6 interface and neighbor addresses (TLVs 261/262, RFC 9552 §5.2.2) of a dual-stack link: `ls_link` now carries `local_link_ipv4`, `remote_link_ipv4`, `local_link_ipv6` and `remote_link_ipv6`, as Inter-AS links already do, and a single-family link also carries the keys for its family; `local_link_ip` and `remote_link_ip` are unchanged
+- A truncated Sub-Sub-TLV inside an SRv6 SID Information Sub-TLV no longer panics or reads the octets that follow it. The decoded Prefix-SID is rejected instead
+- Now also rejected: an SRv6 SID Information Sub-TLV of 20 octets (RFC 9252 §7), and one or two octets left after its 21 fixed octets
+- A SID Structure Sub-Sub-TLV whose length is not 6 (RFC 9252 §3.2.1) but fits in its Sub-TLV is logged and left out of the output, and the rest of the attribute is kept (RFC 9252 §7). Before, a shorter one rejected the attribute and a longer one was decoded from its first 6 octets
+- A rejected attribute drops only the decoded `prefix_sid` and `base_attrs.prefix_sid`, including any Label-Index and SRGB in it. `base_attrs.bgp_prefix_sid` is not affected by these checks. Announcements are still published as `add`, because treat-as-withdraw is not implemented. MUP ISD and DSD announcements with a rejected attribute are not published
+- Only the first SRv6 L3 Service TLV in the attribute is used; later ones are ignored, even if empty or malformed, but must still fit within the attribute (RFC 9252 §7)
 
 ### 2026-11-16
 

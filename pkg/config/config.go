@@ -73,6 +73,10 @@ type KafkaConfig struct {
 	// KafkaCA is an optional PEM bundle used to verify the broker certificate.
 	// Empty means the host's system trust store. Only used when KafkaTLS is set.
 	KafkaCA string `yaml:"kafka_ca"`
+	// KafkaClientCert is an optional PEM-encoded client certificate for Mutual TLS authentication.
+	KafkaClientCert string `yaml:"kafka_client_cert"`
+	// KafkaClientKey is the private key corresponding to KafkaClientCert.
+	KafkaClientKey string `yaml:"kafka_client_key"`
 }
 
 type Config struct {
