@@ -19,8 +19,8 @@ Message updates and major project changes should be documented here.
 
 - SRv6 SID Structure TLV 1252 (RFC 9514 §8) with a length other than 4 is rejected. A value shorter than 4 octets previously crashed the process
 - A malformed SRv6 TLV (1038, 1106, 1162, 1250, 1251, 1252, or a sub-TLV of 1107/1108) in a BGP-LS Attribute now discards the whole attribute, with an error log naming the TLV, instead of publishing the other fields without it. RFC 9552 §8.2.2 requires this for invalid sub-TLV lengths; a wrong value length is discarded the same way so consumers never see a partial set of SIDs. The NLRI is still published without attribute fields, except BGP-LS-SPF, where it is treated as withdraw (RFC 9815 §7.1)
-- A truncated Sub-Sub-TLV inside an SRv6 SID Information Sub-TLV no longer panics or reads the octets that follow it. The Service TLV is malformed instead
-- Now also malformed: an SRv6 SID Information Sub-TLV of 20 octets (RFC 9252 §7), and one or two octets left after its 21 fixed octets
+- A truncated Sub-Sub-TLV inside an SRv6 SID Information Sub-TLV no longer panics or reads the octets that follow it. The decoded Prefix-SID is rejected instead
+- Now also rejected: an SRv6 SID Information Sub-TLV of 20 octets (RFC 9252 §7), and one or two octets left after its 21 fixed octets
 - A SID Structure Sub-Sub-TLV whose length is not 6 (RFC 9252 §3.2.1) but fits in its Sub-TLV is logged and left out of the output, and the rest of the attribute is kept (RFC 9252 §7). Before, a shorter one rejected the attribute and a longer one was decoded from its first 6 octets
 - A Label-Index TLV whose length is not 7 (RFC 8669 §3.1) is no longer decoded, and no longer shifts the TLVs which follow it
 - On IPv4 and IPv6 labeled unicast routes, any Prefix-SID error, including a Label-Index TLV of an invalid length or an Originator SRGB TLV whose length is not 2 plus a non-zero multiple of 6 octets (RFC 8669 §3.2), discards the attribute: `prefix_sid`, `base_attrs.prefix_sid` and `base_attrs.bgp_prefix_sid` are omitted and announcements stay `add` (RFC 8669 §6). Other routes of the same UPDATE are not affected
