@@ -87,6 +87,10 @@ const (
 	EndOfRIBMsg = 24
 	// SSRPolicyCandidatePathMsg defines BMP Route Monitoring message carrying SR Policy Candidate Path NLRI
 	SRPolicyCandidatePathMsg = 25
+	// RouteMirrorErrorMsg identifies a diagnostic for an errored Route Mirroring message
+	RouteMirrorErrorMsg = 26
+	// AttributeErrorMsg identifies a diagnostic for a path attribute that could not be decoded
+	AttributeErrorMsg = 27
 	// BMPRawMsg defines BMP RAW message type for unprocessed BMP messages
 	BMPRawMsg = 255
 )

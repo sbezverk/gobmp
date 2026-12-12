@@ -6,6 +6,15 @@ Message updates and major project changes should be documented here.
 
 ### 2026-11-27
 
+#### Added
+
+- Topic `gobmp.parsed.attribute_error` (Kafka and NATS) carries one message per UPDATE whose first BGP Prefix-SID attribute (type 40) cannot be decoded: a malformed SRv6 L3 or L2 Service TLV (RFC 9252 §7), a TLV running past the end of the attribute, or a Label-Index or Originator SRGB TLV of an invalid length (RFC 8669 §3.1, §3.2). Keys: `router_hash`, `router_ip`, `peer_hash`, `peer_rd`, `peer_ip`, `remote_bgp_id`, `peer_asn`, `peer_type` and `timestamp`, as in `gobmp.parsed.route_mirror_error`, plus `attribute_type` (40), `attribute` (the attribute value as received, base64) and `error`. It is a diagnostic only: the routes of the UPDATE are published unchanged, announcements as `add` and withdrawals as `del`, as the router conveyed them in BMP (RFC 7854 §5), and consumers must not change route state from it. The message is published for Route Monitoring and for Route Mirroring which is not errored; a Prefix-SID embedded in an ATTR_SET is not reported. NATS consumers subscribed to `gobmp.parsed.*` also receive this subject and should filter by subject if they do not want it. On Kafka, a failure to create this topic is logged and does not stop startup. With `--kafka-skip-topic-creation=true`, gobmp checks once at startup that this topic and `gobmp.parsed.route_mirror_error` exist; if this one is missing or cannot be created, the diagnostics are dropped (one warning) until gobmp restarts and the topic is available
+
+#### Changed
+
+- The SRv6 L2 Service TLV is now validated like the L3 one. Its content is still not published
+- Only the first BGP Prefix-SID attribute of an UPDATE, and of an ATTR_SET, is used for `base_attrs.prefix_sid` and `base_attrs.bgp_prefix_sid`; before, the last one was published there (RFC 7606 §3(g))
+
 #### Fixed
 
 - SRv6 SID Structure TLV 1252 (RFC 9514 §8) with a length other than 4 is rejected. A value shorter than 4 octets previously crashed the process
@@ -13,8 +22,12 @@ Message updates and major project changes should be documented here.
 - A truncated Sub-Sub-TLV inside an SRv6 SID Information Sub-TLV no longer panics or reads the octets that follow it. The decoded Prefix-SID is rejected instead
 - Now also rejected: an SRv6 SID Information Sub-TLV of 20 octets (RFC 9252 §7), and one or two octets left after its 21 fixed octets
 - A SID Structure Sub-Sub-TLV whose length is not 6 (RFC 9252 §3.2.1) but fits in its Sub-TLV is logged and left out of the output, and the rest of the attribute is kept (RFC 9252 §7). Before, a shorter one rejected the attribute and a longer one was decoded from its first 6 octets
-- A rejected attribute drops only the decoded `prefix_sid` and `base_attrs.prefix_sid`, including any Label-Index and SRGB in it. `base_attrs.bgp_prefix_sid` is not affected by these checks. Announcements are still published as `add`, because treat-as-withdraw is not implemented. MUP ISD and DSD announcements with a rejected attribute are not published
-- Only the first SRv6 L3 Service TLV in the attribute is used; later ones are ignored, even if empty or malformed, but must still fit within the attribute (RFC 9252 §7)
+- A Label-Index TLV whose length is not 7 (RFC 8669 §3.1) is no longer decoded, and no longer shifts the TLVs which follow it
+- On IPv4 and IPv6 labeled unicast routes, any Prefix-SID error, including a Label-Index TLV of an invalid length or an Originator SRGB TLV whose length is not 2 plus a non-zero multiple of 6 octets (RFC 8669 §3.2), discards the attribute: `prefix_sid`, `base_attrs.prefix_sid` and `base_attrs.bgp_prefix_sid` are omitted and announcements stay `add` (RFC 8669 §6). Other routes of the same UPDATE are not affected
+- Other address families ignore those TLVs (RFC 8669 §3.1, §3.2): only the bad TLV is left out, and the rest of the attribute, including SRv6 Service TLVs, is published. Before, a short Originator SRGB rejected the whole attribute, one of length 2 was published with no SRGB entry, and an Originator SRGB with octets left after its last complete 6-octet entry was decoded from the complete entries. When such a TLV leaves nothing to publish, `prefix_sid` and `base_attrs.prefix_sid` are omitted; before, some longer Label-Index TLVs published a misread `label_index`
+- An attribute which cannot be parsed, or holds a malformed SRv6 Service TLV, drops `prefix_sid` and `base_attrs.prefix_sid`. Any Prefix-SID error drops `base_attrs.bgp_prefix_sid` from every route of the UPDATE. Announcements stay `add` and withdrawals stay `del`; the error is reported on `gobmp.parsed.attribute_error`. MUP ISD and DSD announcements whose Prefix-SID is dropped or holds no decoded TLV are not published, as before
+- Only the first Label-Index TLV and the first Originator SRGB TLV in the attribute are used; later ones are discarded (RFC 8669 §6). A first one of an invalid length is still the first, so a later valid one does not replace it. Before, the last one was kept
+- Only the first SRv6 L3 Service TLV and the first L2 Service TLV in the attribute are used; later ones are ignored, even if empty or malformed, but must still fit within the attribute (RFC 9252 §7)
 
 ### 2026-11-16
 
@@ -26,7 +39,14 @@ Message updates and major project changes should be documented here.
 
 #### Added
 
+- Topic `gobmp.parsed.route_mirror_error` (Kafka and NATS) carries one message per Route Mirroring message with code 0 "Errored PDU": `router_hash`, `router_ip`, `peer_hash`, `peer_rd`, `peer_ip`, `remote_bgp_id`, `peer_asn`, `peer_type` and `timestamp`, the keys that existing messages already use, plus `info_code` (0), `bgp_message` (the BGP Message TLV as received, base64) and `update` (the decoded UPDATE, best effort, omitted when it cannot be decoded). Code 0 without a BGP Message TLV is logged and produces no diagnostic. Route Mirroring messages from Loc-RIB peers are not reported. NATS consumers subscribed to `gobmp.parsed.*` also receive this subject and should filter by subject if they do not want it. On Kafka, a failure to create this topic is logged and does not stop startup. With `--kafka-skip-topic-creation=true`, gobmp checks once at startup that this topic exists. If it is missing or cannot be created, the diagnostics are dropped (one warning) until gobmp restarts and the topic is available; failures on all other topics still do. A diagnostic received before the router's first Peer Up carries `router_ip` and `router_hash` from the BMP connection's source address. The `timestamp` is a hint, not a join key
 - Peer Up and Peer Down messages on the parsed peer topic carry `speaker_ip`, the remote address of the BMP TCP connection; it is omitted when the address is unknown, and `router_ip` and `router_hash` are unchanged, so a consumer that only knows the TCP source can map the connection to `router_ip` even when the router sends BMP from a loopback different from its BGP local address
+
+#### Fixed
+
+- A BMP Route Mirroring message whose Information TLV has code 0 "Errored PDU" (RFC 7854 §4.7) published the routes of its BGP UPDATE as `add`, although the router did not accept that UPDATE. Such a message now publishes nothing on any route topic and never produces an End-of-RIB marker. It is reported once on the new `gobmp.parsed.route_mirror_error` topic, also when the UPDATE cannot be decoded or the BGP message is not an UPDATE. Only a 2-byte Information TLV value is read as a code
+- Route Mirroring messages from a Loc-RIB peer are ignored (RFC 9069 §5.5)
+- Routes from a Route Mirroring message no longer carry a post-policy label when the per-peer header L flag is set; the flag has no significance for Route Mirroring (RFC 7854 §4.2)
 
 ### 2026-11-12
 

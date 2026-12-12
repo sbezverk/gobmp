@@ -1,10 +1,12 @@
 package kafka
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/IBM/sarama"
+	"github.com/sbezverk/gobmp/pkg/bmp"
 )
 
 func TestValidator(t *testing.T) {
@@ -134,6 +136,190 @@ func TestNewKafkaPublisher_WithTopicCreation_Success(t *testing.T) {
 		t.Fatalf("NewKafkaPublisher with SkipTopicCreation=false: %v", err)
 	}
 	pub.Stop()
+}
+
+// newPublisherDenyingTopic starts NewKafkaPublisher against a mock broker that
+// accepts every topic except denied, which fails with an authorization error.
+func newPublisherDenyingTopic(t *testing.T, denied string) (publisherStopper, error) {
+	t.Helper()
+	mb := sarama.NewMockBroker(t, 1)
+	t.Cleanup(mb.Close)
+	responses := make([]any, 0, len(topicNames))
+	for _, name := range topicNames {
+		code := sarama.ErrNoError
+		if name == denied {
+			code = sarama.ErrTopicAuthorizationFailed
+		}
+		responses = append(responses, &sarama.CreateTopicsResponse{
+			Version:     4,
+			TopicErrors: map[string]*sarama.TopicError{name: {Err: code}},
+		})
+	}
+	apiVersions := sarama.NewMockApiVersionsResponse(t).SetApiKeys([]sarama.ApiVersionsResponseKey{
+		{ApiKey: 0, MinVersion: 5, MaxVersion: 8},
+		{ApiKey: 1, MinVersion: 7, MaxVersion: 11},
+		{ApiKey: 3, MinVersion: 0, MaxVersion: 9},
+		{ApiKey: 19, MinVersion: 0, MaxVersion: 4},
+	})
+	mb.SetHandlerByMap(map[string]sarama.MockResponse{
+		"ApiVersionsRequest": apiVersions,
+		"MetadataRequest": sarama.NewMockMetadataResponse(t).
+			SetBroker(mb.Addr(), mb.BrokerID()).
+			SetController(mb.BrokerID()),
+		// Topics are created in topicNames order, one request each.
+		"CreateTopicsRequest": sarama.NewMockSequence(responses...),
+		"ProduceRequest":      sarama.NewMockProduceResponse(t),
+	})
+	return NewKafkaPublisher(&Config{ServerAddress: mb.Addr(), TopicRetentionTimeMs: "900000"})
+}
+
+// publisherStopper is the part of the publisher the tests need.
+type publisherStopper interface{ Stop() }
+
+// optionalMessageTypes maps each optional topic to the message type it carries.
+var optionalMessageTypes = map[string]int{
+	RouteMirrorErrorMessageTopic: bmp.RouteMirrorErrorMsg,
+	AttributeErrorMessageTopic:   bmp.AttributeErrorMsg,
+}
+
+// publishedTopics publishes one message of every optional type, then one route
+// message, and returns the topics which reached the producer, in order.
+func publishedTopics(t *testing.T, p *publisher) []string {
+	t.Helper()
+	input := make(chan *sarama.ProducerMessage, 8)
+	p.producer = inputOnlyProducer{input: input}
+	// Publish each optional type twice to show the drop is repeatable.
+	for range 2 {
+		for _, topic := range optionalTopics {
+			if err := p.PublishMessage(optionalMessageTypes[topic], []byte("k"), []byte("v")); err != nil {
+				t.Fatalf("PublishMessage for %s: %v", topic, err)
+			}
+		}
+	}
+	if err := p.PublishMessage(bmp.PeerStateChangeMsg, []byte("k"), []byte("v")); err != nil {
+		t.Fatalf("PublishMessage peer: %v", err)
+	}
+	close(input)
+	var topics []string
+	for msg := range input {
+		topics = append(topics, msg.Topic)
+	}
+	return topics
+}
+
+func TestOptionalTopicsAreTheDiagnosticTopics(t *testing.T) {
+	want := []string{"gobmp.parsed.route_mirror_error", "gobmp.parsed.attribute_error"}
+	if !slices.Equal(optionalTopics, want) {
+		t.Errorf("optionalTopics = %v, want %v", optionalTopics, want)
+	}
+}
+
+func TestNewKafkaPublisher_OptionalTopicDeniedStillStarts(t *testing.T) {
+	for _, denied := range optionalTopics {
+		t.Run("a denied "+denied+" is dropped and the others are published", func(t *testing.T) {
+			pub, err := newPublisherDenyingTopic(t, denied)
+			if err != nil {
+				t.Fatalf("NewKafkaPublisher with %s denied: %v", denied, err)
+			}
+			defer pub.Stop()
+			p, ok := pub.(*publisher)
+			if !ok {
+				t.Fatalf("publisher type = %T, want *publisher", pub)
+			}
+
+			got := publishedTopics(t, p)
+
+			var want []string
+			for range 2 {
+				for _, topic := range optionalTopics {
+					if topic != denied {
+						want = append(want, topic)
+					}
+				}
+			}
+			want = append(want, PeerTopic)
+			if !slices.Equal(got, want) {
+				t.Errorf("published topics = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestNewKafkaPublisher_SkipTopicCreationOptionalTopics checks that with topic
+// creation skipped, only the optional topics are looked up, and the messages of
+// each one the broker does not list are dropped.
+func TestNewKafkaPublisher_SkipTopicCreationOptionalTopics(t *testing.T) {
+	tests := []struct {
+		name   string
+		listed []string
+	}{
+		{name: "both topics missing drops both", listed: nil},
+		{name: "only the route mirror error topic missing drops only it", listed: []string{AttributeErrorMessageTopic}},
+		{name: "only the attribute error topic missing drops only it", listed: []string{RouteMirrorErrorMessageTopic}},
+		{name: "both topics present drops nothing", listed: optionalTopics},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mb := sarama.NewMockBroker(t, 1)
+			defer mb.Close()
+			metadata := sarama.NewMockMetadataResponse(t).SetBroker(mb.Addr(), mb.BrokerID()).
+				SetLeader(PeerTopic, 0, mb.BrokerID())
+			for _, topic := range tt.listed {
+				metadata.SetLeader(topic, 0, mb.BrokerID())
+			}
+			mb.SetHandlerByMap(map[string]sarama.MockResponse{
+				"ApiVersionsRequest": sarama.NewMockApiVersionsResponse(t),
+				"MetadataRequest":    metadata,
+				"ProduceRequest":     sarama.NewMockProduceResponse(t),
+			})
+
+			pub, err := NewKafkaPublisher(&Config{ServerAddress: mb.Addr(), TopicRetentionTimeMs: "900000", SkipTopicCreation: true})
+			if err != nil {
+				t.Fatalf("NewKafkaPublisher with SkipTopicCreation=true: %v", err)
+			}
+			defer pub.Stop()
+			metadataRequests := 0
+			for _, rr := range mb.History() {
+				if _, ok := rr.Request.(*sarama.MetadataRequest); ok {
+					metadataRequests++
+				}
+			}
+			if metadataRequests != 1 {
+				t.Errorf("metadata requests at startup = %d, want 1", metadataRequests)
+			}
+
+			got := publishedTopics(t, pub.(*publisher))
+
+			var want []string
+			for range 2 {
+				for _, topic := range optionalTopics {
+					if slices.Contains(tt.listed, topic) {
+						want = append(want, topic)
+					}
+				}
+			}
+			want = append(want, PeerTopic)
+			if !slices.Equal(got, want) {
+				t.Errorf("published topics = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// inputOnlyProducer is an AsyncProducer that only exposes Input.
+type inputOnlyProducer struct {
+	sarama.AsyncProducer
+	input chan *sarama.ProducerMessage
+}
+
+func (p inputOnlyProducer) Input() chan<- *sarama.ProducerMessage { return p.input }
+
+func TestNewKafkaPublisher_ExistingTopicDeniedFails(t *testing.T) {
+	pub, err := newPublisherDenyingTopic(t, PeerTopic)
+	if err == nil {
+		pub.Stop()
+		t.Fatal("NewKafkaPublisher with an existing topic denied returned nil error")
+	}
 }
 
 // TestNewKafkaPublisher_SkipTopicCreation exercises the SkipTopicCreation=true

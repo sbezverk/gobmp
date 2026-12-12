@@ -81,8 +81,17 @@ func (p *producer) unicast(nlri bgp.MPNLRI, op int, ph *bmp.PerPeerHeader, updat
 	// for all routes of the UPDATE.
 	var psid *prefixsid.PSid
 	var psidErr error
+	baseAttrs := update.BaseAttributes
 	if label {
 		psid, psidErr = update.GetAttrPrefixSID()
+		// RFC 8669 §6 discards a malformed attribute for labeled unicast only, so
+		// this clears the prefix_sid left after a TLV length error on a copy, and
+		// the other routes of the UPDATE keep it.
+		if baseAttrs.PrefixSIDError() != nil {
+			discarded := *baseAttrs
+			discarded.PrefixSID = nil
+			baseAttrs = &discarded
+		}
 	}
 	nextHop := nlri.GetNextHop()
 	for _, e := range u.NLRI {
@@ -97,7 +106,7 @@ func (p *producer) unicast(nlri bgp.MPNLRI, op int, ph *bmp.PerPeerHeader, updat
 			Timestamp:      ph.GetPeerTimestamp(),
 			PrefixLen:      int32(e.Length),
 			PathID:         e.PathID,
-			BaseAttributes: update.BaseAttributes,
+			BaseAttributes: baseAttrs,
 			AFI:            afi,
 			SAFI:           safi,
 		}

@@ -50,6 +50,8 @@ func TestPublishMessageTopics(t *testing.T) {
 		{name: "IPv6", msgType: bmp.MUPV6Msg, topic: MUPMessageV6Topic},
 		{name: "end of rib", msgType: bmp.EndOfRIBMsg, topic: EndOfRIBMessageTopic},
 		{name: "statistics", msgType: bmp.StatsReportMsg, topic: StatsMessageTopic},
+		{name: "route mirror error", msgType: bmp.RouteMirrorErrorMsg, topic: "gobmp.parsed.route_mirror_error"},
+		{name: "attribute error", msgType: bmp.AttributeErrorMsg, topic: "gobmp.parsed.attribute_error"},
 		{name: "raw", msgType: bmp.BMPRawMsg, topic: RawMessageTopic},
 	}
 
@@ -89,6 +91,30 @@ func TestPublishMessageUnsupported(t *testing.T) {
 func TestTopicForMessageUnknown(t *testing.T) {
 	if topic, ok := topicForMessage(9999); ok || topic != "" {
 		t.Fatalf("topicForMessage() = %q, %t; want empty topic and false", topic, ok)
+	}
+}
+
+func TestRouteMirrorErrorTopicInitialized(t *testing.T) {
+	count := 0
+	for _, name := range topicNames {
+		if name == RouteMirrorErrorMessageTopic {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("route mirror error topic initialization count = %d, want 1", count)
+	}
+}
+
+func TestAttributeErrorTopicInitialized(t *testing.T) {
+	count := 0
+	for _, name := range topicNames {
+		if name == AttributeErrorMessageTopic {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("attribute error topic initialization count = %d, want 1", count)
 	}
 }
 
