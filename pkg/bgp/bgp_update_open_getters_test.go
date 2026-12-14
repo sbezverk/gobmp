@@ -135,6 +135,38 @@ func TestUpdate_GetBGPLSAttribute_MalformedReturnsError(t *testing.T) {
 	}
 }
 
+func TestUpdate_GetBGPLSAttribute_MemoizesResult(t *testing.T) {
+	tests := []struct {
+		name    string
+		attr    []byte
+		wantErr bool
+	}{
+		// Type=1024 (Node Flag Bits), Length=1, Value=0x80.
+		{name: "valid attribute is parsed once", attr: []byte{0x04, 0x00, 0x00, 0x01, 0x80}},
+		// Type=1252 (SRv6 SID Structure) with a 3-octet value; RFC 9514 §8 needs 4.
+		{name: "malformed attribute is discarded once", attr: []byte{0x04, 0xe4, 0x00, 0x03, 32, 16, 64}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			up := &Update{
+				PathAttributes: []PathAttribute{{AttributeType: 29, Attribute: tt.attr}},
+				BaseAttributes: &BaseAttributes{},
+			}
+			first, firstErr := up.GetBGPLSAttribute()
+			// Corrupting the raw bytes proves the second call reuses the first result.
+			up.PathAttributes[0].Attribute = []byte{0xff}
+			second, secondErr := up.GetBGPLSAttribute()
+
+			if (firstErr != nil) != tt.wantErr {
+				t.Fatalf("first GetBGPLSAttribute() error = %v, wantErr %v", firstErr, tt.wantErr)
+			}
+			if first != second || firstErr != secondErr {
+				t.Fatalf("second call = (%p, %v), want the memoized (%p, %v)", second, secondErr, first, firstErr)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Update.GetAttrPrefixSID – not-found path
 // ---------------------------------------------------------------------------

@@ -1156,7 +1156,42 @@ func UnmarshalBGPLSNLRI(b []byte) (*NLRI, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := validateSRv6TLVs(ls); err != nil {
+		return nil, err
+	}
 	bgpls.LS = ls
 
 	return &bgpls, nil
+}
+
+// validateSRv6TLVs decodes the SRv6 TLVs (RFC 9514) up front, so a malformed
+// one discards the whole BGP-LS Attribute instead of publishing a partial view
+// of the router's SIDs. RFC 9552 §8.2.2 requires Attribute Discard for invalid
+// sub-TLV lengths; discarding for a wrong value length is a consumer policy the
+// RFC leaves to the application. For LAN End.X SIDs (1107/1108) only the
+// sub-TLVs are checked here: the rest depends on the NLRI's Protocol-ID.
+func validateSRv6TLVs(tlvs []TLV) error {
+	for _, tlv := range tlvs {
+		var err error
+		switch tlv.Type {
+		case 1038:
+			_, err = srv6.UnmarshalSRv6CapabilityTLV(tlv.Value)
+		case 1106:
+			_, err = srv6.UnmarshalSRv6EndXSIDTLV(tlv.Value)
+		case srv6.ISISLANEndXSIDType, srv6.OSPFv3LANEndXSIDType:
+			err = srv6.ValidateLANEndXSIDSubTLVs(tlv.Value, tlv.Type)
+		case 1162:
+			_, err = srv6.UnmarshalSRv6LocatorTLV(tlv.Value)
+		case 1250:
+			_, err = srv6.UnmarshalSRv6EndpointBehaviorTLV(tlv.Value)
+		case 1251:
+			_, err = srv6.UnmarshalSRv6BGPPeerNodeSIDTLV(tlv.Value)
+		case 1252:
+			_, err = srv6.UnmarshalSRv6SIDStructureTLV(tlv.Value)
+		}
+		if err != nil {
+			return fmt.Errorf("malformed SRv6 TLV %d: %w", tlv.Type, err)
+		}
+	}
+	return nil
 }

@@ -52,13 +52,10 @@ func TestPublishLSLinkLANSIDs(t *testing.T) {
 			attributes: bytes.Join([][]byte{
 				messageInterASTLV(1100, isisLabel),
 				messageInterASTLV(1107, bytes.Join([][]byte{isisEndX, structure, unknown}, nil)),
-				messageInterASTLV(1100, isisIndex[:12]),                                                 // Truncated label or index.
-				messageInterASTLV(1107, append(bytes.Clone(isisEndX), 0x04, 0xe4, 0, 3, 32, 16, 16)),    // Invalid SID Structure length.
-				messageInterASTLV(1107, append(bytes.Clone(isisEndX), 0x04, 0xe4, 0, 4, 32, 16, 80, 1)), // Invalid total width.
-				messageInterASTLV(1107, append(bytes.Clone(isisEndX), 0x04, 0xe4, 0, 4, 32)),            // Truncated sub-TLV value.
-				messageInterASTLV(1107, append(bytes.Clone(isisEndX), 0x04)),                            // Truncated sub-TLV header.
-				messageInterASTLV(1107, append(bytes.Clone(isisEndX), 0, 0, 0, 0)),                      // Reserved sub-TLV type zero.
-				messageInterASTLV(1108, ospfEndX),                                                       // Other protocol.
+				// A malformed LAN End.X sub-TLV discards the whole attribute: see
+				// TestUnmarshalBGPLSNLRIRejectsMalformedSRv6TLV.
+				messageInterASTLV(1100, isisIndex[:12]), // Truncated label or index.
+				messageInterASTLV(1108, ospfEndX),       // Other protocol.
 				messageInterASTLV(1100, isisIndex),
 				messageInterASTLV(1107, isisEndX),
 			}, nil),

@@ -175,6 +175,53 @@ already in the host trust store:
 ./bin/gobmp --source-port=5000 --kafka-server=kafka.example.com:9094 --kafka-tls
 ```
 
+### Kafka Mutual TLS (mTLS)
+Mutual TLS adds a client identity check to TLS: goBMP verifies the broker
+certificate, and the broker verifies goBMP's client certificate. Supply both
+the client certificate chain and its matching private key, and keep
+`--kafka-tls` enabled:
+
+```bash
+./bin/gobmp --source-port=5000 \
+  --kafka-server=kafka.example.com:9094 \
+  --kafka-tls \
+  --kafka-ca=/etc/gobmp/certs/kafka-broker-ca.pem \
+  --kafka-client-cert=/etc/gobmp/certs/gobmp-client-chain.pem \
+  --kafka-client-key=/etc/gobmp/secrets/gobmp-client-key.pem
+```
+
+The broker CA (`--kafka-ca`) verifies the broker to goBMP. The client
+certificate and key identify goBMP to the broker; the broker must trust the CA
+that issued that client certificate. These are separate trust settings. The
+broker listener must be configured to request or require client certificates.
+Kafka ACLs may also need to grant the certificate's identity permission to
+create topics and publish messages; a valid TLS handshake alone does not grant
+topic access.
+
+For a YAML deployment, configure the same paths under `kafka_config`:
+
+```yaml
+kafka_config:
+  kafka_srv: "kafka.example.com:9094"
+  kafka_tls: true
+  kafka_ca: "/etc/gobmp/certs/kafka-broker-ca.pem"
+  kafka_client_cert: "/etc/gobmp/certs/gobmp-client-chain.pem"
+  kafka_client_key: "/etc/gobmp/secrets/gobmp-client-key.pem"
+```
+
+The client certificate and key must be provided together. If both are omitted,
+goBMP uses server-authenticated TLS as before. If `kafka_ca` is omitted, the
+host trust store is used to verify the broker.
+
+**Protect the private key.** Store it in your deployment's secret manager or
+mount it from a protected secret volume. Restrict file access to the goBMP
+process and administrators (for example, owner-only read permissions where
+appropriate). The flags and YAML contain file paths, not key contents; never
+put private key contents in the README, YAML, command line, logs, or source
+control. The client key must match the certificate. goBMP loads credentials at
+startup, so restart or redeploy it after certificate rotation, and monitor
+certificate expiry.
+
 ### NATS Publishing
 ```bash
 ./bin/gobmp --source-port=5000 \
@@ -375,10 +422,11 @@ Connect to the Kafka broker over TLS. Required for brokers that expose a
 TLS-only listener, conventionally `:9094`, since those refuse plaintext
 connections outright.
 
-This is one-way (server-authenticated) TLS: goBMP verifies the broker
-certificate and presents none of its own, which suits brokers that use network
-scope rather than client certificates for authorization. The negotiated
-protocol floor is TLS 1.2.
+By default this is server-authenticated TLS: goBMP verifies the broker
+certificate and presents no client certificate. To use mutual TLS, also set
+both `--kafka-client-cert` and `--kafka-client-key` below. The negotiated
+protocol floor is TLS 1.2, and broker certificate and hostname verification
+remain enabled.
 
 ```
 --kafka-ca={path}
@@ -392,6 +440,25 @@ Leave it empty when the broker certificate chains to a CA the host already
 trusts; supply it when the broker uses a private CA that is not installed as a
 system trust anchor. An unreadable file, or one containing no certificate, is
 rejected at startup before any connection is attempted.
+
+```
+--kafka-client-cert={path}
+```
+**Default:** empty (client certificate authentication disabled)
+
+Path to a PEM-encoded Kafka client certificate chain. Use with
+`--kafka-client-key` and `--kafka-tls`. The Kafka broker must trust the CA that
+issued this certificate.
+
+```
+--kafka-client-key={path}
+```
+**Default:** empty (client certificate authentication disabled)
+
+Path to the private key matching `--kafka-client-cert`. Both client paths must
+be set together. Keep the key file secret and readable only by the goBMP
+service and administrators. Supply the path only; do not put the private key
+contents in configuration or command-line arguments.
 
 ```
 --kafka-topic-prefix={prefix}

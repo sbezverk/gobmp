@@ -7,7 +7,7 @@ require (
 	github.com/go-test/deep v1.1.2
 	github.com/golang/glog v1.2.5
 	github.com/nats-io/nats.go v1.56.0
-	github.com/sbezverk/tools v0.0.0-20260617035518-331d0102e1c8
+	github.com/sbezverk/tools v0.0.0-20261209083649-3111c336eb50
 	gopkg.in/yaml.v3 v3.0.1
 )
 

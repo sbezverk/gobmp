@@ -118,6 +118,8 @@ type BaseAttributes struct {
 	// validation on receipt uses a non-allocating walk; this cache is populated
 	// on the first detailed decode requested by a producer.
 	bgplsParsed *bgpls.NLRI `json:"-"`
+	// bgplsErr memoizes a BGP-LS Attribute decode failure so it is logged once.
+	bgplsErr error
 }
 
 // UnknownPathAttribute is the raw form of a BGP path attribute that

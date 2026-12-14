@@ -87,6 +87,23 @@ func UnmarshalLANEndXSIDTLV(b []byte, typ uint16, proto base.ProtoID) (*LANEndXS
 	return result, nil
 }
 
+// ValidateLANEndXSIDSubTLVs checks the sub-TLVs of a LAN End.X SID TLV value
+// without the NLRI's Protocol-ID: the TLV type fixes the neighbor ID width
+// (RFC 9514 §4.2). A value too short for the fixed fields is left to
+// UnmarshalLANEndXSIDTLV, which skips that TLV alone.
+func ValidateLANEndXSIDSubTLVs(b []byte, typ uint16) error {
+	neighborLen := 6
+	if typ == OSPFv3LANEndXSIDType {
+		neighborLen = 4
+	}
+	subTLVOffset := 6 + neighborLen + net.IPv6len
+	if len(b) <= subTLVOffset {
+		return nil
+	}
+	_, err := unmarshalLANEndXSubTLVs(b[subTLVOffset:])
+	return err
+}
+
 func unmarshalLANEndXSubTLVs(b []byte) ([]SubTLV, error) {
 	const headerLen = 4
 	var result []SubTLV

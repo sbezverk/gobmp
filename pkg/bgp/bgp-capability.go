@@ -60,6 +60,7 @@ const (
 	BGPRolePeer     BGPRole = 4
 )
 
+// String returns the RFC 9234 §4.1 name of the role.
 func (r BGPRole) String() string {
 	switch r {
 	case BGPRoleProvider:
@@ -74,6 +75,42 @@ func (r BGPRole) String() string {
 		return "Peer"
 	default:
 		return "Unknown(" + strconv.Itoa(int(r)) + ")"
+	}
+}
+
+// IsEqual reports whether both roles have the same value.
+func (r BGPRole) IsEqual(other BGPRole) bool {
+	return r == other
+}
+
+// Validate returns an error if the role is not one of the values assigned in
+// RFC 9234 §4.1 (Provider, RS, RS-Client, Customer, Peer).
+func (r BGPRole) Validate() error {
+	switch r {
+	case BGPRoleProvider, BGPRoleRS, BGPRoleRSClient, BGPRoleCustomer, BGPRolePeer:
+		return nil
+	default:
+		return fmt.Errorf("invalid BGP Role: %d", r)
+	}
+}
+
+// IsCompatible reports whether r, the local role, is a valid pairing with other,
+// the remote role, per the RFC 9234 §4.2 table: Provider/Customer,
+// RS/RS-Client and Peer/Peer.
+func (r BGPRole) IsCompatible(other BGPRole) bool {
+	switch r {
+	case BGPRoleProvider:
+		return other == BGPRoleCustomer
+	case BGPRoleRS:
+		return other == BGPRoleRSClient
+	case BGPRoleRSClient:
+		return other == BGPRoleRS
+	case BGPRoleCustomer:
+		return other == BGPRoleProvider
+	case BGPRolePeer:
+		return other == BGPRolePeer
+	default:
+		return false
 	}
 }
 
@@ -116,6 +153,7 @@ func UnmarshalBGPCapability(b []byte) (Capability, error) {
 	if len(b) == 0 {
 		return caps, nil
 	}
+	var seenRole *uint8
 	for p := 0; p < len(b); {
 		code := b[p]
 		if p+2 > len(b) {
@@ -154,7 +192,23 @@ func UnmarshalBGPCapability(b []byte) (Capability, error) {
 			if length != 1 {
 				return nil, fmt.Errorf("invalid BGP Role capability (code 9) length %d at offset %d, expected 1", length, capStart)
 			}
+			// RFC 9234 §4.2: duplicate Role capabilities are tolerated only when they carry the same value.
+			if seenRole != nil {
+				if *seenRole != capData.Value[0] {
+					return nil, fmt.Errorf("duplicate BGP Role capability (code 9) at offset %d with different values", capStart)
+				}
+				p += int(length)
+				continue
+			}
+			// RFC 9234 §4.1: validate the BGP Role value.
+			if err := BGPRole(capData.Value[0]).Validate(); err != nil {
+				return nil, fmt.Errorf("invalid BGP Role capability (code 9) at offset %d: %w", capStart, err)
+			}
+			seenRole = &capData.Value[0]
 			capData.Description += " : " + BGPRole(capData.Value[0]).String()
+			caps[code] = append(caps[code], capData)
+			p += int(length)
+			continue
 		}
 		c, ok := caps[code]
 		if !ok {
