@@ -46,20 +46,22 @@ func (p *producer) nlri(op int, ph *bmp.PerPeerHeader, update *bgp.Update) ([]*U
 			glog.Infof("EoR message for Unicast IPv4")
 		}
 		prfx := &UnicastPrefix{
-			Action:        operation,
-			RouterHash:    ph.Identity.RouterHash,
-			RouterIP:      ph.Identity.RouterIP,
-			PeerHash:      ph.GetPeerHash(),
-			RemoteBGPID:   ph.GetPeerBGPIDString(),
-			PeerIP:        ph.GetPeerAddrString(),
-			PeerASN:       ph.PeerAS,
-			Timestamp:     ph.GetPeerTimestamp(),
-			PeerType:      uint8(ph.PeerType),
-			IsEOR:         true,
-			AFI:           1,
-			SAFI:          1,
-			IsIPv4:        true,
-			IsNexthopIPv4: true,
+			Action:         operation,
+			RouterHash:     ph.Identity.RouterHash,
+			RouterIP:       ph.Identity.RouterIP,
+			PeerHash:       ph.GetPeerHash(),
+			RemoteBGPID:    ph.GetPeerBGPIDString(),
+			PeerIP:         ph.GetPeerAddrString(),
+			PeerASN:        ph.PeerAS,
+			Timestamp:      ph.GetPeerTimestamp(),
+			PeerType:       uint8(ph.PeerType),
+			IsEOR:          true,
+			AFI:            1,
+			SAFI:           1,
+			IsIPv4:         true,
+			IsNexthopIPv4:  true,
+			LocalRouteRole: ph.Identity.LocalRouteRole,
+			PeerRouteRole:  ph.Identity.PeerRouteRole,
 		}
 		if f, err := ph.IsAdjRIBInPost(); err == nil {
 			prfx.IsAdjRIBInPost = f
@@ -96,6 +98,8 @@ func (p *producer) nlri(op int, ph *bmp.PerPeerHeader, update *bgp.Update) ([]*U
 			BaseAttributes: update.BaseAttributes,
 			AFI:            1,
 			SAFI:           1,
+			LocalRouteRole: ph.Identity.LocalRouteRole,
+			PeerRouteRole:  ph.Identity.PeerRouteRole,
 		}
 		if ases := update.BaseAttributes.ASPath; len(ases) != 0 {
 			// Last element in AS_PATH would be the AS of the origin
