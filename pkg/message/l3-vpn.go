@@ -29,18 +29,20 @@ func (p *producer) l3vpn(nlri bgp.MPNLRI, op int, ph *bmp.PerPeerHeader, update 
 		// Empty NLRI signals End-of-RIB per RFC 4724 §2 and is encoded as a withdrawal.
 		afi, safi := mpFamily(nlri)
 		prfx := L3VPNPrefix{
-			Action:      "del",
-			RouterHash:  ph.Identity.RouterHash,
-			RouterIP:    ph.Identity.RouterIP,
-			PeerHash:    ph.GetPeerHash(),
-			RemoteBGPID: ph.GetPeerBGPIDString(),
-			PeerASN:     ph.PeerAS,
-			Timestamp:   ph.GetPeerTimestamp(),
-			PeerType:    uint8(ph.PeerType),
-			IsEOR:       true,
-			AFI:         afi,
-			SAFI:        safi,
-			IsIPv4:      !nlri.IsIPv6NLRI(),
+			Action:         "del",
+			RouterHash:     ph.Identity.RouterHash,
+			RouterIP:       ph.Identity.RouterIP,
+			PeerHash:       ph.GetPeerHash(),
+			RemoteBGPID:    ph.GetPeerBGPIDString(),
+			PeerASN:        ph.PeerAS,
+			Timestamp:      ph.GetPeerTimestamp(),
+			PeerType:       uint8(ph.PeerType),
+			IsEOR:          true,
+			AFI:            afi,
+			SAFI:           safi,
+			IsIPv4:         !nlri.IsIPv6NLRI(),
+			LocalRouteRole: ph.Identity.LocalRouteRole,
+			PeerRouteRole:  ph.Identity.PeerRouteRole,
 		}
 		prfx.IsNexthopIPv4 = prfx.IsIPv4
 		prfx.PeerIP = ph.GetPeerAddrString()
@@ -88,6 +90,8 @@ func (p *producer) l3vpn(nlri bgp.MPNLRI, op int, ph *bmp.PerPeerHeader, update 
 			BaseAttributes: update.BaseAttributes,
 			AFI:            afi,
 			SAFI:           safi,
+			LocalRouteRole: ph.Identity.LocalRouteRole,
+			PeerRouteRole:  ph.Identity.PeerRouteRole,
 		}
 
 		if ases := update.BaseAttributes.ASPath; len(ases) != 0 {
