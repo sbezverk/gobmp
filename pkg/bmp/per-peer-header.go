@@ -324,20 +324,47 @@ type PeerIdentity struct {
 }
 
 func (p PeerIdentity) String() string {
+	rolesStr := ""
+	if p.LocalRouteRole != nil {
+		rolesStr += "LocalRouteRole: " + p.LocalRouteRole.String() + ", "
+	}
+	if p.PeerRouteRole != nil {
+		rolesStr += "PeerRouteRole: " + p.PeerRouteRole.String() + ", "
+	}
 	return "SpeakerIP: " + p.SpeakerIP + ", SpeakerHash: " + p.SpeakerHash +
 		", RouterIP: " + p.RouterIP + ", RouterHash: " + p.RouterHash +
 		", PeerIP: " + p.PeerIP + ", PeerHash: " + p.PeerHash +
-		", IsLocRIB: " + strconv.FormatBool(p.IsLocRIB)
+		", IsLocRIB: " + strconv.FormatBool(p.IsLocRIB) + func() string {
+		if rolesStr != "" {
+			return ", " + rolesStr
+		}
+		return rolesStr
+	}()
+}
+
+func equalRoles(a, b *bgp.BGPRole) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a != nil && b != nil {
+		return *a == *b
+	}
+	return false
 }
 
 func (p PeerIdentity) IsEqual(other PeerIdentity) bool {
+	lroles := equalRoles(p.LocalRouteRole, other.LocalRouteRole)
+	proles := equalRoles(p.PeerRouteRole, other.PeerRouteRole)
+
 	return p.SpeakerIP == other.SpeakerIP &&
 		p.SpeakerHash == other.SpeakerHash &&
 		p.RouterIP == other.RouterIP &&
 		p.RouterHash == other.RouterHash &&
 		p.PeerIP == other.PeerIP &&
 		p.PeerHash == other.PeerHash &&
-		p.IsLocRIB == other.IsLocRIB
+		p.IsLocRIB == other.IsLocRIB &&
+		lroles &&
+		proles
 }
 
 func isZeroOrEmptyIP(s string) bool {
@@ -392,6 +419,18 @@ func IdentityFromPeerUp(msg Message) PeerIdentity {
 	localIP := localAddressFromPeerUp(peerUp)
 	routerIP := identityAddress(localIP, msg.SpeakerIP)
 
+	// Check if Peer Up message carries Route Roles Capability in both BGP Open Sent and Received
+	// If both BGP Open messages contain Route Roles Capability, extract and assign them to the peer identity
+	if peerUp.SentOpen != nil && peerUp.ReceivedOpen != nil {
+		if sentRole, ok := peerUp.SentOpen.BGPRoleCapability(); ok {
+			if receivedRole, ok := peerUp.ReceivedOpen.BGPRoleCapability(); ok {
+				if sentRole.IsCompatible(receivedRole) {
+					id.LocalRouteRole = &sentRole
+					id.PeerRouteRole = &receivedRole
+				}
+			}
+		}
+	}
 	if ph.PeerType == PeerType3 {
 		id.SpeakerIP = msg.SpeakerIP
 		id.SpeakerHash = identityHash(msg.SpeakerIP)

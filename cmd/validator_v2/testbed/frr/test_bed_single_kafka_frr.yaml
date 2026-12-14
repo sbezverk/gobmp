@@ -149,7 +149,7 @@ services:
       - "-speaker-address=10.2.1.3:179"
       - "-router-id=4.4.4.4"
       - "-local-as=50123"
-      - "-local-route-role=customer" 
+      - "-local-route-role=customer"
       - "-hold-time=30"
       - "-retry-interval=1s"
       - "-next-hop-mode=preserve"

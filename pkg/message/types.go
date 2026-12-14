@@ -227,16 +227,14 @@ func (u *UnicastPrefix) Equal(ou *UnicastPrefix) (bool, []string) {
 	if (u.LocalRouteRole == nil) != (ou.LocalRouteRole == nil) {
 		equal = false
 		diffs = append(diffs, "local_route_role mismatch")
-	}
-	if u.LocalRouteRole != nil && ou.LocalRouteRole != nil && !u.LocalRouteRole.IsEqual(*ou.LocalRouteRole) {
+	} else if u.LocalRouteRole != nil && ou.LocalRouteRole != nil && !u.LocalRouteRole.IsEqual(*ou.LocalRouteRole) {
 		equal = false
 		diffs = append(diffs, "local_route_role mismatch")
 	}
 	if (u.PeerRouteRole == nil) != (ou.PeerRouteRole == nil) {
 		equal = false
 		diffs = append(diffs, "peer_route_role mismatch")
-	}
-	if u.PeerRouteRole != nil && ou.PeerRouteRole != nil && !u.PeerRouteRole.IsEqual(*ou.PeerRouteRole) {
+	} else if u.PeerRouteRole != nil && ou.PeerRouteRole != nil && !u.PeerRouteRole.IsEqual(*ou.PeerRouteRole) {
 		equal = false
 		diffs = append(diffs, "peer_route_role mismatch")
 	}

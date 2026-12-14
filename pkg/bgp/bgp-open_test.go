@@ -350,7 +350,9 @@ func TestBGPRoleValidationAndCompatibility(t *testing.T) {
 	if err := BGPRole(5).Validate(); err == nil {
 		t.Error("Validate(5) succeeded, want invalid-role error")
 	}
-	if BGPRoleProvider.IsEqual(BGPRoleCustomer) {
+	customerRole := BGPRoleCustomer
+	providerRole := BGPRoleProvider
+	if providerRole.IsEqual(customerRole) {
 		t.Error("Provider and Customer roles compare equal")
 	}
 
