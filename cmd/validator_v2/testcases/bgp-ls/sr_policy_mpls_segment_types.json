@@ -86,7 +86,7 @@
           },
           "segment_lists": [
             {
-              "flags": 28672,
+              "flags": 28800,
               "multi_topology_id": 4,
               "algorithm": 128,
               "weight": 100,
@@ -247,6 +247,15 @@
         },
         "segment_lists": [
           {
+            "d_flag": false,
+            "e_flag": true,
+            "c_flag": true,
+            "v_flag": true,
+            "r_flag": false,
+            "f_flag": false,
+            "a_flag": false,
+            "t_flag": false,
+            "m_flag": true,
             "mtid": 4,
             "algo": 128,
             "weight": 100,

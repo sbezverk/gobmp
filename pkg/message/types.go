@@ -96,14 +96,16 @@ type UnicastPrefix struct {
 	PrefixSID *prefixsid.PSid `json:"prefix_sid,omitempty"`
 	IsEOR     bool            `json:"is_eor,omitempty"`
 	// Values are assigned based on PerPeerHeader flags
-	IsAdjRIBInPost   bool   `json:"is_adj_rib_in_post_policy"`
-	IsAdjRIBOutPost  bool   `json:"is_adj_rib_out_post_policy"`
-	IsAdjRIBOut      bool   `json:"is_adj_rib_out"`
-	IsLocRIB         bool   `json:"is_loc_rib"`
-	IsLocRIBFiltered bool   `json:"is_loc_rib_filtered"`
-	TableName        string `json:"table_name,omitempty"` // RFC 9069 Table Name for LocRIB
-	AFI              uint16 `json:"afi,omitempty"`
-	SAFI             uint8  `json:"safi,omitempty"`
+	IsAdjRIBInPost   bool         `json:"is_adj_rib_in_post_policy"`
+	IsAdjRIBOutPost  bool         `json:"is_adj_rib_out_post_policy"`
+	IsAdjRIBOut      bool         `json:"is_adj_rib_out"`
+	IsLocRIB         bool         `json:"is_loc_rib"`
+	IsLocRIBFiltered bool         `json:"is_loc_rib_filtered"`
+	TableName        string       `json:"table_name,omitempty"` // RFC 9069 Table Name for LocRIB
+	AFI              uint16       `json:"afi,omitempty"`
+	SAFI             uint8        `json:"safi,omitempty"`
+	LocalRouteRole   *bgp.BGPRole `json:"local_route_role,omitempty"`
+	PeerRouteRole    *bgp.BGPRole `json:"peer_route_role,omitempty"`
 }
 
 func (u *UnicastPrefix) Equal(ou *UnicastPrefix) (bool, []string) {
@@ -222,6 +224,20 @@ func (u *UnicastPrefix) Equal(ou *UnicastPrefix) (bool, []string) {
 		equal = false
 		diffs = append(diffs, "table_name mismatch: "+u.TableName+" and "+ou.TableName)
 	}
+	if (u.LocalRouteRole == nil) != (ou.LocalRouteRole == nil) {
+		equal = false
+		diffs = append(diffs, "local_route_role mismatch")
+	} else if u.LocalRouteRole != nil && ou.LocalRouteRole != nil && !u.LocalRouteRole.IsEqual(*ou.LocalRouteRole) {
+		equal = false
+		diffs = append(diffs, "local_route_role mismatch")
+	}
+	if (u.PeerRouteRole == nil) != (ou.PeerRouteRole == nil) {
+		equal = false
+		diffs = append(diffs, "peer_route_role mismatch")
+	} else if u.PeerRouteRole != nil && ou.PeerRouteRole != nil && !u.PeerRouteRole.IsEqual(*ou.PeerRouteRole) {
+		equal = false
+		diffs = append(diffs, "peer_route_role mismatch")
+	}
 
 	return equal, diffs
 }
@@ -314,8 +330,8 @@ type LSLink struct {
 	RemoteLinkID          uint32                        `json:"remote_link_id,omitempty"`
 	LocalLinkIP           string                        `json:"local_link_ip,omitempty"`
 	RemoteLinkIP          string                        `json:"remote_link_ip,omitempty"`
-	LocalLinkIPv4         string                        `json:"local_link_ipv4,omitempty"`  // Retains IPv4 when an Inter-AS link is dual-stack
-	LocalLinkIPv6         string                        `json:"local_link_ipv6,omitempty"`  // Retains IPv6 when an Inter-AS link is dual-stack
+	LocalLinkIPv4         string                        `json:"local_link_ipv4,omitempty"`  // Retains the local IPv4 link endpoint
+	LocalLinkIPv6         string                        `json:"local_link_ipv6,omitempty"`  // Retains the local IPv6 link endpoint
 	RemoteLinkIPv4        string                        `json:"remote_link_ipv4,omitempty"` // Retains the remote IPv4 link endpoint
 	RemoteLinkIPv6        string                        `json:"remote_link_ipv6,omitempty"` // Retains the remote IPv6 link endpoint
 	PathID                uint32                        `json:"path_id,omitempty"`          // Preserves RFC 7911 identity for parallel BGP-LS paths
@@ -580,14 +596,16 @@ type L3VPNPrefix struct {
 	PrefixSID *prefixsid.PSid `json:"prefix_sid,omitempty"`
 	IsEOR     bool            `json:"is_eor,omitempty"`
 	// Values are assigned based on PerPeerHeader flags
-	IsAdjRIBInPost   bool   `json:"is_adj_rib_in_post_policy"`
-	IsAdjRIBOutPost  bool   `json:"is_adj_rib_out_post_policy"`
-	IsAdjRIBOut      bool   `json:"is_adj_rib_out"`
-	IsLocRIB         bool   `json:"is_loc_rib"`
-	IsLocRIBFiltered bool   `json:"is_loc_rib_filtered"`
-	TableName        string `json:"table_name,omitempty"` // RFC 9069 Table Name for LocRIB
-	AFI              uint16 `json:"afi,omitempty"`
-	SAFI             uint8  `json:"safi,omitempty"`
+	IsAdjRIBInPost   bool         `json:"is_adj_rib_in_post_policy"`
+	IsAdjRIBOutPost  bool         `json:"is_adj_rib_out_post_policy"`
+	IsAdjRIBOut      bool         `json:"is_adj_rib_out"`
+	IsLocRIB         bool         `json:"is_loc_rib"`
+	IsLocRIBFiltered bool         `json:"is_loc_rib_filtered"`
+	TableName        string       `json:"table_name,omitempty"` // RFC 9069 Table Name for LocRIB
+	AFI              uint16       `json:"afi,omitempty"`
+	SAFI             uint8        `json:"safi,omitempty"`
+	LocalRouteRole   *bgp.BGPRole `json:"local_route_role,omitempty"`
+	PeerRouteRole    *bgp.BGPRole `json:"peer_route_role,omitempty"`
 }
 
 // LSPrefix defines a structure of LS Prefix message

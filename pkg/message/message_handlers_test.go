@@ -22,6 +22,7 @@ type recordingPublisher struct {
 type recordedMsg struct {
 	msgType int
 	payload []byte
+	hash    []byte
 }
 
 func (r *recordingPublisher) PublishMessage(msgType int, msgHash []byte, msg []byte) error {
@@ -29,7 +30,7 @@ func (r *recordingPublisher) PublishMessage(msgType int, msgHash []byte, msg []b
 	defer r.mu.Unlock()
 	payload := make([]byte, len(msg))
 	copy(payload, msg)
-	r.msgs = append(r.msgs, recordedMsg{msgType: msgType, payload: payload})
+	r.msgs = append(r.msgs, recordedMsg{msgType: msgType, payload: payload, hash: bytes.Clone(msgHash)})
 	return nil
 }
 
@@ -68,6 +69,10 @@ func TestUnicastPrefixEqual_Symmetric(t *testing.T) {
 		{name: "IsLocRIB", a: UnicastPrefix{IsLocRIB: false}, b: UnicastPrefix{IsLocRIB: true}},
 		{name: "IsLocRIBFiltered", a: UnicastPrefix{IsLocRIBFiltered: false}, b: UnicastPrefix{IsLocRIBFiltered: true}},
 		{name: "TableName", a: UnicastPrefix{TableName: "VRF-A"}, b: UnicastPrefix{TableName: "VRF-B"}},
+		{name: "LocalRouteRole nil mismatch", a: UnicastPrefix{}, b: UnicastPrefix{LocalRouteRole: rolePointer(bgp.BGPRoleProvider)}},
+		{name: "LocalRouteRole value mismatch", a: UnicastPrefix{LocalRouteRole: rolePointer(bgp.BGPRoleProvider)}, b: UnicastPrefix{LocalRouteRole: rolePointer(bgp.BGPRoleCustomer)}},
+		{name: "PeerRouteRole nil mismatch", a: UnicastPrefix{}, b: UnicastPrefix{PeerRouteRole: rolePointer(bgp.BGPRoleCustomer)}},
+		{name: "PeerRouteRole value mismatch", a: UnicastPrefix{PeerRouteRole: rolePointer(bgp.BGPRoleProvider)}, b: UnicastPrefix{PeerRouteRole: rolePointer(bgp.BGPRoleCustomer)}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -95,12 +100,19 @@ func TestUnicastPrefixEqual_IdenticalFlags(t *testing.T) {
 		IsIPv4: true, IsNexthopIPv4: true, IsAdjRIBInPost: true,
 		IsAdjRIBOutPost: true, IsAdjRIBOut: true, IsLocRIB: true,
 		IsLocRIBFiltered: true, TableName: "default",
+		LocalRouteRole: rolePointer(bgp.BGPRoleProvider),
+		PeerRouteRole:  rolePointer(bgp.BGPRoleCustomer),
 	}
-	eq, diffs := a.Equal(&a)
+	b := a
+	b.LocalRouteRole = rolePointer(bgp.BGPRoleProvider)
+	b.PeerRouteRole = rolePointer(bgp.BGPRoleCustomer)
+	eq, diffs := a.Equal(&b)
 	if !eq {
 		t.Errorf("Equal() = false for identical values; diffs: %v", diffs)
 	}
 }
+
+func rolePointer(role bgp.BGPRole) *bgp.BGPRole { return &role }
 
 func TestUnicastPrefixEqual_Nil(t *testing.T) {
 	a := UnicastPrefix{}
