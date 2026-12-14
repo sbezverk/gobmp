@@ -270,6 +270,138 @@ func TestPeerIdentity_ChangedPeerUpUpdatesCache(t *testing.T) {
 	}
 }
 
+func TestPeerIdentity_PeerUpRouteRolesUpdateCache(t *testing.T) {
+	p := NewProducer(&mockPublisher{}, false).(*producer)
+	peerUp := buildPeerUpMessage(t, "192.168.1.1")
+	peerUp.SentOpen.Capabilities = bgp.Capability{
+		9: []*bgp.CapabilityData{{Value: []byte{byte(bgp.BGPRoleProvider)}}},
+	}
+	peerUp.ReceivedOpen.Capabilities = bgp.Capability{
+		9: []*bgp.CapabilityData{{Value: []byte{byte(bgp.BGPRoleCustomer)}}},
+	}
+	ph := makePeerHeader(t, bmp.PeerType0, 0x00)
+	p.producingWorker(bmp.Message{PeerHeader: ph, Payload: peerUp, SpeakerIP: "10.2.1.3"})
+
+	peer, ok := p.identities[ph.PeerIdentity()]
+	if !ok {
+		t.Fatal("peer identity was not cached")
+	}
+	if peer.LocalRouteRole == nil || *peer.LocalRouteRole != bgp.BGPRoleProvider {
+		t.Errorf("LocalRouteRole = %v, want Provider", peer.LocalRouteRole)
+	}
+	if peer.PeerRouteRole == nil || *peer.PeerRouteRole != bgp.BGPRoleCustomer {
+		t.Errorf("PeerRouteRole = %v, want Customer", peer.PeerRouteRole)
+	}
+}
+
+// TestPeerIdentity_RouteRolesAcrossPeerUps verifies that route roles in the cached
+// identity, and in route messages built from it, always reflect the latest PeerUp
+// for the peer, including when a later PeerUp carries no Role capability.
+func TestPeerIdentity_RouteRolesAcrossPeerUps(t *testing.T) {
+	roleCap := func(r bgp.BGPRole) bgp.Capability {
+		return bgp.Capability{9: []*bgp.CapabilityData{{Value: []byte{byte(r)}}}}
+	}
+	type roles struct{ sent, recv *bgp.BGPRole }
+	tests := []struct {
+		name      string
+		peerUps   []roles
+		wantLocal *bgp.BGPRole
+		wantPeer  *bgp.BGPRole
+	}{
+		{
+			name:    "no roles",
+			peerUps: []roles{{}},
+		},
+		{
+			name:      "roles advertised by both sides",
+			peerUps:   []roles{{rolePointer(bgp.BGPRoleProvider), rolePointer(bgp.BGPRoleCustomer)}},
+			wantLocal: rolePointer(bgp.BGPRoleProvider),
+			wantPeer:  rolePointer(bgp.BGPRoleCustomer),
+		},
+		{
+			name:      "duplicate PeerUp with same roles",
+			peerUps:   []roles{{rolePointer(bgp.BGPRolePeer), rolePointer(bgp.BGPRolePeer)}, {rolePointer(bgp.BGPRolePeer), rolePointer(bgp.BGPRolePeer)}},
+			wantLocal: rolePointer(bgp.BGPRolePeer),
+			wantPeer:  rolePointer(bgp.BGPRolePeer),
+		},
+		{
+			name:    "incompatible roles are not attached",
+			peerUps: []roles{{rolePointer(bgp.BGPRoleProvider), rolePointer(bgp.BGPRoleProvider)}},
+		},
+		{
+			name:    "later PeerUp with incompatible roles clears stale roles",
+			peerUps: []roles{{rolePointer(bgp.BGPRoleProvider), rolePointer(bgp.BGPRoleCustomer)}, {rolePointer(bgp.BGPRoleCustomer), rolePointer(bgp.BGPRoleCustomer)}},
+		},
+		{
+			name:    "later PeerUp without roles clears stale roles",
+			peerUps: []roles{{rolePointer(bgp.BGPRoleProvider), rolePointer(bgp.BGPRoleCustomer)}, {}},
+		},
+		{
+			name:    "later PeerUp with only one side carrying a role clears stale roles",
+			peerUps: []roles{{rolePointer(bgp.BGPRoleProvider), rolePointer(bgp.BGPRoleCustomer)}, {sent: rolePointer(bgp.BGPRoleProvider)}},
+		},
+		{
+			name:      "later PeerUp with different roles replaces them",
+			peerUps:   []roles{{rolePointer(bgp.BGPRoleProvider), rolePointer(bgp.BGPRoleCustomer)}, {rolePointer(bgp.BGPRoleCustomer), rolePointer(bgp.BGPRoleProvider)}},
+			wantLocal: rolePointer(bgp.BGPRoleCustomer),
+			wantPeer:  rolePointer(bgp.BGPRoleProvider),
+		},
+		{
+			name:      "roles appear on a later PeerUp",
+			peerUps:   []roles{{}, {rolePointer(bgp.BGPRoleRS), rolePointer(bgp.BGPRoleRSClient)}},
+			wantLocal: rolePointer(bgp.BGPRoleRS),
+			wantPeer:  rolePointer(bgp.BGPRoleRSClient),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := NewProducer(&mockPublisher{}, false).(*producer)
+			ph := makePeerHeader(t, bmp.PeerType0, 0x00)
+			for _, r := range tt.peerUps {
+				peerUp := buildPeerUpMessage(t, "192.168.1.1")
+				if r.sent != nil {
+					peerUp.SentOpen.Capabilities = roleCap(*r.sent)
+				}
+				if r.recv != nil {
+					peerUp.ReceivedOpen.Capabilities = roleCap(*r.recv)
+				}
+				p.producingWorker(bmp.Message{PeerHeader: ph, Payload: peerUp, SpeakerIP: "10.2.1.3"})
+			}
+
+			// Route messages take their identity from the cache snapshot.
+			msg := bmp.Message{PeerHeader: ph, SpeakerIP: "10.2.1.3"}
+			p.attachIdentitySnapshot(&msg)
+			update := &bgp.Update{
+				BaseAttributes:  &bgp.BaseAttributes{},
+				NLRI:            []byte{24, 10, 0, 0},
+				WithdrawnRoutes: []byte{24, 10, 0, 0},
+			}
+			for _, op := range []int{0, 1} {
+				msgs, err := p.nlri(op, msg.PeerHeader, update)
+				if err != nil {
+					t.Fatalf("nlri(op=%d) error: %v", op, err)
+				}
+				if len(msgs) != 1 {
+					t.Fatalf("nlri(op=%d) returned %d messages, want 1", op, len(msgs))
+				}
+				if !equalRoleValues(msgs[0].LocalRouteRole, tt.wantLocal) {
+					t.Errorf("op=%d LocalRouteRole = %v, want %v", op, msgs[0].LocalRouteRole, tt.wantLocal)
+				}
+				if !equalRoleValues(msgs[0].PeerRouteRole, tt.wantPeer) {
+					t.Errorf("op=%d PeerRouteRole = %v, want %v", op, msgs[0].PeerRouteRole, tt.wantPeer)
+				}
+			}
+		})
+	}
+}
+
+func equalRoleValues(a, b *bgp.BGPRole) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 // buildPeerUpMessage constructs a minimal PeerUpMessage for testing.
 func buildPeerUpMessage(t *testing.T, localIP string) *bmp.PeerUpMessage {
 	t.Helper()

@@ -306,6 +306,29 @@ bmp_listen_port: 5000
 	}
 }
 
+func TestLoadConfig_KafkaMTLS(t *testing.T) {
+	yml := `
+kafka_config:
+  kafka_srv: "kafka.example:9094"
+  kafka_tls: true
+  kafka_client_cert: "/etc/gobmp/client.pem"
+  kafka_client_key: "/etc/gobmp/client-key.pem"
+`
+	cfg, err := LoadConfig(writeTemp(t, yml))
+	if err != nil {
+		t.Fatalf("LoadConfig() unexpected error: %v", err)
+	}
+	if cfg.KafkaConfig == nil {
+		t.Fatal("KafkaConfig is nil, want non-nil")
+	}
+	if got, want := cfg.KafkaConfig.KafkaClientCert, "/etc/gobmp/client.pem"; got != want {
+		t.Errorf("KafkaClientCert = %q, want %q", got, want)
+	}
+	if got, want := cfg.KafkaConfig.KafkaClientKey, "/etc/gobmp/client-key.pem"; got != want {
+		t.Errorf("KafkaClientKey = %q, want %q", got, want)
+	}
+}
+
 // TestLoadConfig_KafkaTLSWithoutCA covers relying on the host trust store: TLS
 // on, no CA file named.
 func TestLoadConfig_KafkaTLSWithoutCA(t *testing.T) {
