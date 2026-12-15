@@ -83,6 +83,9 @@ runCase() {
   local validatorPid
   local status=0
 
+  # The background validator may open the log after waitForInjection reads it,
+  # so clear the previous case's marker first.
+  : >"${logFile}"
   "${VALIDATOR_BIN}" --api-srv="${API_SRV}" --kafka-srv="${KAFKA_SRV}" \
     --test-file="${testFile}" --v="${VALIDATOR_VERBOSITY}" >"${logFile}" 2>&1 &
   validatorPid=$!
