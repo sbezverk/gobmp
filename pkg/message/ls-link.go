@@ -65,6 +65,12 @@ func (p *producer) lsLink(link *base.LinkNLRI, nextHop string, op int, ph *bmp.P
 	if a := link.GetLinkNeighborAddr(); a != nil {
 		msg.RemoteLinkIP = a.String()
 	}
+	// RFC 9552 Section 5.2.2: IPv4 (259/260) and IPv6 (261/262) addresses are
+	// separate Link Descriptor TLVs, so each family is published on its own.
+	msg.LocalLinkIPv4 = linkDescriptorAddress(link.Link, 259, net.IPv4len)
+	msg.RemoteLinkIPv4 = linkDescriptorAddress(link.Link, 260, net.IPv4len)
+	msg.LocalLinkIPv6 = linkDescriptorAddress(link.Link, 261, net.IPv6len)
+	msg.RemoteLinkIPv6 = linkDescriptorAddress(link.Link, 262, net.IPv6len)
 	msg.LocalNodeHash = link.LocalNodeHash
 	msg.RemoteNodeHash = link.RemoteNodeHash
 	msg.LocalNodeASN = link.GetLocalASN()
@@ -110,6 +116,17 @@ func (p *producer) lsLink(link *base.LinkNLRI, nextHop string, op int, ph *bmp.P
 	return &msg, nil
 }
 
+// linkDescriptorAddress returns the address in the Link Descriptor TLV of the
+// given type, or "" unless the value is exactly size octets (4 octets per
+// RFC 5305 Sections 3.2 and 3.3, 16 per RFC 6119 Sections 4.2 and 4.3).
+func linkDescriptorAddress(link *base.LinkDescriptor, typ uint16, size int) string {
+	value := link.LinkTLV[typ].Value
+	if len(value) != size {
+		return ""
+	}
+	return net.IP(value).String()
+}
+
 // populateLSLinkAttributes applies BGP-LS path-attribute metrics and properties shared by intra-AS and Inter-AS links.
 func populateLSLinkAttributes(msg *LSLink, update *bgp.Update, spf bool) {
 	if msg == nil || update == nil {
@@ -120,14 +137,19 @@ func populateLSLinkAttributes(msg *LSLink, update *bgp.Update, spf bool) {
 		// (1029/1031) router-ID TLVs are chosen by which TLV is present, never
 		// by the BMP peer's address family (V-flag) - both local and remote
 		// auxiliary router-IDs MUST be included independently of peer
-		// transport. Prefer IPv4, fall back to IPv6.
-		msg.RouterID = lslink.GetLocalIPv4RouterID()
+		// transport. Each TLV has its own field; router_id and
+		// remote_router_id prefer IPv4 and fall back to IPv6.
+		msg.LocalIPv4RouterID = lslink.GetLocalIPv4RouterID()
+		msg.LocalIPv6RouterID = lslink.GetLocalIPv6RouterID()
+		msg.RemoteIPv4RouterID = lslink.GetRemoteIPv4RouterID()
+		msg.RemoteIPv6RouterID = lslink.GetRemoteIPv6RouterID()
+		msg.RouterID = msg.LocalIPv4RouterID
 		if msg.RouterID == "" {
-			msg.RouterID = lslink.GetLocalIPv6RouterID()
+			msg.RouterID = msg.LocalIPv6RouterID
 		}
-		msg.RemoteRouterID = lslink.GetRemoteIPv4RouterID()
+		msg.RemoteRouterID = msg.RemoteIPv4RouterID
 		if msg.RemoteRouterID == "" {
-			msg.RemoteRouterID = lslink.GetRemoteIPv6RouterID()
+			msg.RemoteRouterID = msg.RemoteIPv6RouterID
 		}
 		if msd, err := lslink.GetLinkMSD(); err == nil {
 			msg.LinkMSD = msd

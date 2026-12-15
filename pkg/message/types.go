@@ -318,6 +318,8 @@ type LSLink struct {
 	Timestamp             string                        `json:"timestamp,omitempty"`
 	IGPRouterID           string                        `json:"igp_router_id,omitempty"`
 	RouterID              string                        `json:"router_id,omitempty"`
+	LocalIPv4RouterID     string                        `json:"local_ipv4_router_id,omitempty"`
+	LocalIPv6RouterID     string                        `json:"local_ipv6_router_id,omitempty"`
 	LSID                  uint32                        `json:"ls_id,omitempty"`
 	Protocol              string                        `json:"protocol,omitempty"`
 	ProtocolID            base.ProtoID                  `json:"protocol_id,omitempty"`
@@ -328,8 +330,8 @@ type LSLink struct {
 	RemoteLinkID          uint32                        `json:"remote_link_id,omitempty"`
 	LocalLinkIP           string                        `json:"local_link_ip,omitempty"`
 	RemoteLinkIP          string                        `json:"remote_link_ip,omitempty"`
-	LocalLinkIPv4         string                        `json:"local_link_ipv4,omitempty"`  // Retains IPv4 when an Inter-AS link is dual-stack
-	LocalLinkIPv6         string                        `json:"local_link_ipv6,omitempty"`  // Retains IPv6 when an Inter-AS link is dual-stack
+	LocalLinkIPv4         string                        `json:"local_link_ipv4,omitempty"`  // Retains the local IPv4 link endpoint
+	LocalLinkIPv6         string                        `json:"local_link_ipv6,omitempty"`  // Retains the local IPv6 link endpoint
 	RemoteLinkIPv4        string                        `json:"remote_link_ipv4,omitempty"` // Retains the remote IPv4 link endpoint
 	RemoteLinkIPv6        string                        `json:"remote_link_ipv6,omitempty"` // Retains the remote IPv6 link endpoint
 	PathID                uint32                        `json:"path_id,omitempty"`          // Preserves RFC 7911 identity for parallel BGP-LS paths
@@ -350,6 +352,8 @@ type LSLink struct {
 	LocalNodeHash         string                        `json:"local_node_hash,omitempty"`
 	RemoteIGPRouterID     string                        `json:"remote_igp_router_id,omitempty"`
 	RemoteRouterID        string                        `json:"remote_router_id,omitempty"`
+	RemoteIPv4RouterID    string                        `json:"remote_ipv4_router_id,omitempty"`
+	RemoteIPv6RouterID    string                        `json:"remote_ipv6_router_id,omitempty"`
 	LocalNodeASN          uint32                        `json:"local_node_asn,omitempty"`
 	RemoteNodeASN         uint32                        `json:"remote_node_asn,omitempty"`
 	RemoteASN             uint32                        `json:"remote_asn,omitempty"`                      // Neighboring AS from Inter-AS Link Descriptor TLV 270

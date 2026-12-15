@@ -212,6 +212,10 @@
     },
     "contains": {
       "remote_link_ip": "192.0.2.2",
+      "local_link_ipv4": "192.0.2.1",
+      "remote_link_ipv4": "192.0.2.2",
+      "local_link_ipv6": "2001:db8:12::1",
+      "remote_link_ipv6": "2001:db8:12::2",
       "router_id": "10.0.0.1",
       "remote_router_id": "10.0.0.2",
       "local_node_asn": 65000,

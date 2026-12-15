@@ -160,6 +160,8 @@
     },
     "contains": {
       "remote_link_ip": "2001:db8:23::2",
+      "local_link_ipv6": "2001:db8:23::1",
+      "remote_link_ipv6": "2001:db8:23::2",
       "area_id": "0",
       "local_node_asn": 65000,
       "remote_node_asn": 65000,
@@ -262,6 +264,10 @@
       "srv6_lan_endx_sid",
       "app_spec_link_attr",
       "unidir_available_bw_kbps"
+    ],
+    "absent": [
+      "local_link_ipv4",
+      "remote_link_ipv4"
     ]
   }
 }
