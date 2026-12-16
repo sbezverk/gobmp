@@ -9,6 +9,68 @@ import (
 	"github.com/sbezverk/gobmp/pkg/bmp"
 )
 
+// statsScalarKeys lists each scalar stat type with its JSON key in Stats, in
+// ascending type order so appended zero counters marshal deterministically.
+// Types stay below 64 (max 39) because Stats.present is a uint64 bitmask.
+var statsScalarKeys = []struct {
+	typ uint16
+	key string
+}{
+	{0, "prefixes_rejected_inbound"}, {1, "duplicate_prefix"}, {2, "duplicate_withdraws"},
+	{3, "invalidated_due_cluster"}, {4, "invalidated_due_aspath"},
+	{5, "invalidated_due_originator_id"}, {6, "invalidated_due_asconfed"},
+	{7, "ads_rib_in"}, {8, "local_rib"}, {11, "updates_as_withdraw"},
+	{12, "prefixes_as_withdraw"}, {13, "duplicate_updates"},
+	{14, "pre_policy_adj_rib_out"}, {15, "post_policy_adj_rib_out"},
+	{18, "pre_policy_adj_rib_in"}, {20, "post_policy_adj_rib_in"},
+	{29, "post_policy_adj_rib_in_threshold_left"}, {31, "license_threshold_left"},
+	{33, "pre_policy_adj_rib_in_aspath_too_long"}, {39, "pre_policy_adj_rib_out_aspath_too_long"},
+}
+
+// statsAlias has Stats' fields but not its JSON methods.
+type statsAlias Stats
+
+// MarshalJSON publishes every scalar counter the report carried, including
+// those equal to 0. RFC 9972 Section 5: some stats are sent only when a feature
+// is enabled, so a 0 is a value and a missing key means "not sent".
+func (s Stats) MarshalJSON() ([]byte, error) {
+	b, err := json.Marshal(statsAlias(s))
+	if err != nil || s.present == 0 {
+		return b, err
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(b, &keys); err != nil {
+		return nil, err
+	}
+	for _, sk := range statsScalarKeys {
+		if _, ok := keys[sk.key]; !ok && s.present&(1<<sk.typ) != 0 {
+			// peer_type has no omitempty, so the object is never "{}" and
+			// dropping the closing brace always leaves a member before the comma.
+			b = append(b[:len(b)-1], fmt.Sprintf(`,%q:0}`, sk.key)...)
+		}
+	}
+	return b, nil
+}
+
+// UnmarshalJSON decodes Stats and records which scalar counters were present.
+// A null member counts as not present.
+func (s *Stats) UnmarshalJSON(b []byte) error {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(b, &keys); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, (*statsAlias)(s)); err != nil {
+		return err
+	}
+	s.present = 0
+	for _, sk := range statsScalarKeys {
+		if v, ok := keys[sk.key]; ok && string(v) != "null" {
+			s.present |= 1 << sk.typ
+		}
+	}
+	return nil
+}
+
 // parseAFISAFIStat parses AFI/SAFI structured TLV (types 9, 10, 16, 17; RFC 9972 types 19, 21-23, 26-28, 30, 32, 34-38, 40-43)
 // Format: 2-byte AFI + 1-byte SAFI + 8-byte Gauge64 (RFC 7854 Section 4.8, RFC 8671 Section 6.2, RFC 9972 Section 3.1)
 // RFC 9972 Section 3.1 requires Stat Len 11 for its per-AFI/SAFI types; types 9,
@@ -61,6 +123,7 @@ func (p *producer) produceStatsMessage(msg bmp.Message) {
 				continue
 			}
 			v := binary.BigEndian.Uint32(tlv.Information)
+			m.present |= 1 << tlv.InformationType
 			switch tlv.InformationType {
 			case 0:
 				m.PrefixesRejectedInbound = v
@@ -89,6 +152,7 @@ func (p *producer) produceStatsMessage(msg bmp.Message) {
 				continue
 			}
 			v := binary.BigEndian.Uint64(tlv.Information)
+			m.present |= 1 << tlv.InformationType
 			switch tlv.InformationType {
 			case 7:
 				m.AdjRIBsIn = v
@@ -134,6 +198,7 @@ func (p *producer) produceStatsMessage(msg bmp.Message) {
 				continue
 			}
 			v := binary.BigEndian.Uint64(tlv.Information)
+			m.present |= 1 << tlv.InformationType
 			switch tlv.InformationType {
 			case 18:
 				m.PrePolicyAdjRIBIn = v
