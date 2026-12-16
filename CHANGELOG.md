@@ -4,6 +4,12 @@ Message updates and major project changes should be documented here.
 
 ## [Unreleased]
 
+### 2026-12-16
+
+#### Fixed
+
+- Statistics Report messages left out a scalar counter that the router sent as 0 (for example `ads_rib_in`, `local_rib`), so it looked like a counter that was not sent (RFC 9972 §5). A counter in the report is now published even when it is 0, and a counter not in the report stays absent. Marshaling `Stats` to JSON and back keeps its zero counters. No new keys, and the Go field types of `Stats` are unchanged
+
 ### 2026-12-11
 
 #### Added
