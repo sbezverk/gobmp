@@ -26,6 +26,7 @@ func (p *producer) lsPrefix(prfx *base.PrefixNLRI, nextHop string, op int, ph *b
 		PeerType:   uint8(ph.PeerType),
 		PeerHash:   ph.GetPeerHash(),
 		PeerASN:    ph.PeerAS,
+		LocalASN:   ph.Identity.LocalASN,
 		Timestamp:  ph.GetPeerTimestamp(),
 		DomainID:   prfx.GetIdentifier(),
 	}

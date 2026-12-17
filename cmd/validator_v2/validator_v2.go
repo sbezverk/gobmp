@@ -29,6 +29,7 @@ var (
 	kafkaCA         string
 	kafkaClientCert string
 	kafkaClientKey  string
+	cleanupDelaySec int
 )
 
 func init() {
@@ -39,6 +40,7 @@ func init() {
 	flag.StringVar(&kafkaCA, "kafka-ca", "", "Path to Kafka CA certificate")
 	flag.StringVar(&kafkaClientCert, "kafka-client-cert", "", "Path to Kafka client certificate")
 	flag.StringVar(&kafkaClientKey, "kafka-client-key", "", "Path to Kafka client key")
+	flag.IntVar(&cleanupDelaySec, "cleanup-delay-sec", 60, "Delay in seconds before cleanup")
 }
 
 func validateAndNormalize(f *Fixture) error {
@@ -219,28 +221,35 @@ func checkSession(apiSrv, path string) error {
 	return nil
 }
 
+func validateInputParams() error {
+	testFile = strings.TrimSpace(testFile)
+	if testFile == "" {
+		return fmt.Errorf("missing required test file name")
+	}
+	apiSrv = strings.TrimSpace(apiSrv)
+	if apiSrv == "" {
+		return fmt.Errorf("missing required API server address")
+	}
+	if _, err := url.Parse(apiSrv); err != nil {
+		return fmt.Errorf("invalid API server address: %v", err)
+	}
+	kafkaSrv = strings.TrimSpace(kafkaSrv)
+	if kafkaSrv == "" {
+		return fmt.Errorf("missing required Kafka server address")
+	}
+	if cleanupDelaySec < 0 || cleanupDelaySec > 120 {
+		return fmt.Errorf("cleanup delay must be positive number of seconds between 0 and 120")
+	}
+
+	return nil
+}
+
 func main() {
 	_ = flag.Set("logtostderr", "true")
 	flag.Parse()
 
-	testFile = strings.TrimSpace(testFile)
-	if testFile == "" {
-		glog.Errorf("test file name is required")
-		os.Exit(1)
-	}
-	apiSrv = strings.TrimSpace(apiSrv)
-	if apiSrv == "" {
-		glog.Errorf("API server address is required")
-		os.Exit(1)
-	}
-	_, err := url.Parse(apiSrv)
-	if err != nil {
-		glog.Errorf("invalid API server address: %v", err)
-		os.Exit(1)
-	}
-	kafkaSrv = strings.TrimSpace(kafkaSrv)
-	if kafkaSrv == "" {
-		glog.Errorf("Kafka server address is required")
+	if err := validateInputParams(); err != nil {
+		glog.Errorf("invalid input parameters: %v", err)
 		os.Exit(1)
 	}
 	f, err := os.Open(testFile)
@@ -315,8 +324,8 @@ func main() {
 	testErr := validateExpected(msg.Body, fixture.Expect)
 
 	if fixture.Cleanup != nil {
-		// For now just sleep for 60 seconds before clean up to check the router
-		time.Sleep(time.Second * 60)
+		// For now just sleep for cleanupDelaySec seconds before clean up to check the router
+		time.Sleep(time.Second * time.Duration(cleanupDelaySec))
 
 		if err := injectBody(apiSrv, fixture.Cleanup.Path, fixture.Cleanup.Body); err != nil {
 			glog.Errorf("cleanup failed: %v", err)

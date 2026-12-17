@@ -39,6 +39,7 @@ func (p *producer) vpls(nlri bgp.MPNLRI, op int, ph *bmp.PerPeerHeader, update *
 			RouterIP:       ph.Identity.RouterIP,
 			PeerHash:       ph.GetPeerHash(),
 			PeerASN:        ph.PeerAS,
+			LocalASN:       ph.Identity.LocalASN,
 			Timestamp:      ph.GetPeerTimestamp(),
 			Nexthop:        nextHop,
 			BaseAttributes: update.BaseAttributes,
