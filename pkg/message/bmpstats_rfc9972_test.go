@@ -248,6 +248,7 @@ func TestNonRFC9972TypesIgnored(t *testing.T) {
 	want := Stats{PrePolicyAdjRIBIn: 42}
 	// Compare only the stat fields; header fields are set by the producer.
 	got.RouterHash, got.RouterIP, got.PeerType, got.RemoteBGPID, got.RemoteIP, got.RemoteASN, got.PeerRD, got.Timestamp, got.Key, got.ID = "", "", 0, "", "", 0, "", "", "", ""
+	got.present = 0 // which counters were sent; the counters themselves are compared below
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
