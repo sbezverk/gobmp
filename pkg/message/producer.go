@@ -313,6 +313,26 @@ func (p *producer) producingWorker(msg bmp.Message) {
 		p.attachIdentitySnapshot(&msg)
 		p.produceRouteMessage(msg)
 	case *bmp.RouteMirror:
+		if msg.PeerHeader != nil && msg.PeerHeader.PeerType == bmp.PeerType3 {
+			// RFC 9069 Section 5.5: Route Mirroring does not apply to
+			// Loc-RIB and received messages SHOULD be ignored. Dropping
+			// them here keeps them out of the pre-Peer Up buffer.
+			glog.V(5).Infof("ignoring Route Mirroring message for a Loc-RIB peer")
+			return
+		}
+		// RFC 7854 Section 4.7: a mirror may be sent any time a Route
+		// Monitoring message may be sent, so an errored one can arrive before
+		// any Peer Up. It is a diagnostic only and never changes route state,
+		// so publishing it early is safe, and buffering it would lose it when
+		// the replay finds no Peer Up for its peer. Before the router's first
+		// Peer Up, router_ip and router_hash come from the BMP connection's
+		// source address, which can differ from the router's BGP local address
+		// that later messages carry.
+		if obj != nil && obj.Errored() {
+			p.attachIdentitySnapshot(&msg)
+			p.produceRouteMessage(msg)
+			return
+		}
 		select {
 		case <-p.speakerReady:
 		default:
