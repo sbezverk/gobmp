@@ -5,9 +5,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sbezverk/gobmp/pkg/base"
 	"github.com/sbezverk/gobmp/pkg/bgp"
 	"github.com/sbezverk/gobmp/pkg/bmp"
+	"github.com/sbezverk/gobmp/pkg/mcastvpn"
+	"github.com/sbezverk/gobmp/pkg/rtc"
 )
+
+// emptyNLRI returns routes without any NLRI, which real parsing rejects, so the
+// End-of-RIB branches of the builders can only be reached through a stub.
+type emptyNLRI struct {
+	bgp.MPNLRI
+}
+
+func (emptyNLRI) GetNLRIMulticast() (*base.MPNLRI, error)   { return &base.MPNLRI{}, nil }
+func (emptyNLRI) GetNLRIMCASTVPN() (*mcastvpn.Route, error) { return &mcastvpn.Route{}, nil }
+func (emptyNLRI) GetNLRIRTC() (*rtc.Route, error)           { return &rtc.Route{}, nil }
 
 func TestIdentityFromPeerUpLocalASN(t *testing.T) {
 	tests := []struct {
@@ -155,6 +168,64 @@ func TestMessagesCarryLocalASN(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p := NewProducer(&mockPublisher{}, false).(*producer)
 			if got := tt.build(t, p); got != localASN {
+				t.Errorf("LocalASN = %d, want %d", got, localASN)
+			}
+		})
+	}
+}
+
+// TestEndOfRIBMessagesCarryLocalASN covers the End-of-RIB branches of builders that return early without NLRIs.
+func TestEndOfRIBMessagesCarryLocalASN(t *testing.T) {
+	const localASN = 65010
+	tests := []struct {
+		name  string
+		build func(p *producer, nlri bgp.MPNLRI, ph *bmp.PerPeerHeader, u *bgp.Update) (uint32, bool, error)
+	}{
+		{
+			name: "multicast",
+			build: func(p *producer, nlri bgp.MPNLRI, ph *bmp.PerPeerHeader, u *bgp.Update) (uint32, bool, error) {
+				msgs, err := p.multicast(nlri, 1, ph, u)
+				if err != nil || len(msgs) != 1 {
+					return 0, false, err
+				}
+				return msgs[0].LocalASN, msgs[0].IsEOR, nil
+			},
+		},
+		{
+			name: "mcast-vpn",
+			build: func(p *producer, nlri bgp.MPNLRI, ph *bmp.PerPeerHeader, u *bgp.Update) (uint32, bool, error) {
+				msgs, err := p.mcastvpn(nlri, 1, ph, u)
+				if err != nil || len(msgs) != 1 {
+					return 0, false, err
+				}
+				return msgs[0].LocalASN, msgs[0].IsEOR, nil
+			},
+		},
+		{
+			name: "rtc",
+			build: func(p *producer, nlri bgp.MPNLRI, ph *bmp.PerPeerHeader, u *bgp.Update) (uint32, bool, error) {
+				msgs, err := p.rtc(nlri, 1, ph, u)
+				if err != nil || len(msgs) != 1 {
+					return 0, false, err
+				}
+				return msgs[0].LocalASN, msgs[0].IsEOR, nil
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ph := makePeerHeader(t, bmp.PeerType0, 0)
+			ph.Identity.LocalASN = localASN
+			p := NewProducer(&mockPublisher{}, false).(*producer)
+
+			got, eor, err := tt.build(p, emptyNLRI{}, ph, &bgp.Update{BaseAttributes: &bgp.BaseAttributes{}})
+			if err != nil {
+				t.Fatalf("builder error: %v", err)
+			}
+			if !eor {
+				t.Fatal("expected a single End-of-RIB message")
+			}
+			if got != localASN {
 				t.Errorf("LocalASN = %d, want %d", got, localASN)
 			}
 		})

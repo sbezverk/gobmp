@@ -221,32 +221,35 @@ func checkSession(apiSrv, path string) error {
 	return nil
 }
 
+func validateInputParams() error {
+	testFile = strings.TrimSpace(testFile)
+	if testFile == "" {
+		return fmt.Errorf("test file name is required")
+	}
+	apiSrv = strings.TrimSpace(apiSrv)
+	if apiSrv == "" {
+		return fmt.Errorf("API server address is required")
+	}
+	if _, err := url.Parse(apiSrv); err != nil {
+		return fmt.Errorf("invalid API server address: %v", err)
+	}
+	kafkaSrv = strings.TrimSpace(kafkaSrv)
+	if kafkaSrv == "" {
+		return fmt.Errorf("Kafka server address is required")
+	}
+	if cleanupDelaySec < 0 || cleanupDelaySec > 120 {
+		return fmt.Errorf("cleanup delay must be positive number of seconds between 0 and 120")
+	}
+
+	return nil
+}
+
 func main() {
 	_ = flag.Set("logtostderr", "true")
 	flag.Parse()
 
-	testFile = strings.TrimSpace(testFile)
-	if testFile == "" {
-		glog.Errorf("test file name is required")
-		os.Exit(1)
-	}
-	apiSrv = strings.TrimSpace(apiSrv)
-	if apiSrv == "" {
-		glog.Errorf("API server address is required")
-		os.Exit(1)
-	}
-	_, err := url.Parse(apiSrv)
-	if err != nil {
-		glog.Errorf("invalid API server address: %v", err)
-		os.Exit(1)
-	}
-	kafkaSrv = strings.TrimSpace(kafkaSrv)
-	if kafkaSrv == "" {
-		glog.Errorf("Kafka server address is required")
-		os.Exit(1)
-	}
-	if cleanupDelaySec < 0 || cleanupDelaySec > 120 {
-		glog.Errorf("cleanup delay must be positive number of seconds between 0 and 120")
+	if err := validateInputParams(); err != nil {
+		glog.Errorf("invalid input parameters: %v", err)
 		os.Exit(1)
 	}
 	f, err := os.Open(testFile)

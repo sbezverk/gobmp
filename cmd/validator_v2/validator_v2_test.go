@@ -659,3 +659,50 @@ func TestProcessReportsClosedBatchChannel(t *testing.T) {
 		t.Fatalf("errCh = %v, want batch channel closed", err)
 	}
 }
+
+func TestValidateInputParams(t *testing.T) {
+	origTestFile, origAPISrv, origKafkaSrv, origDelay := testFile, apiSrv, kafkaSrv, cleanupDelaySec
+	t.Cleanup(func() {
+		testFile, apiSrv, kafkaSrv, cleanupDelaySec = origTestFile, origAPISrv, origKafkaSrv, origDelay
+	})
+
+	tests := []struct {
+		name        string
+		testFile    string
+		apiSrv      string
+		kafkaSrv    string
+		delay       int
+		wantErr     string
+		wantTrimmed bool
+	}{
+		{name: "valid parameters", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: 60},
+		{name: "values are trimmed", testFile: "  case.json ", apiSrv: " http://127.0.0.1:8080 ", kafkaSrv: " localhost:9092 ", delay: 60, wantTrimmed: true},
+		{name: "minimum cleanup delay", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: 0},
+		{name: "maximum cleanup delay", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: 120},
+		{name: "missing test file", testFile: "", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: 60, wantErr: "test file name is required"},
+		{name: "blank test file", testFile: "   ", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: 60, wantErr: "test file name is required"},
+		{name: "missing API server", testFile: "case.json", apiSrv: "", kafkaSrv: "localhost:9092", delay: 60, wantErr: "API server address is required"},
+		{name: "invalid API server", testFile: "case.json", apiSrv: "://missing-scheme", kafkaSrv: "localhost:9092", delay: 60, wantErr: "invalid API server address"},
+		{name: "missing Kafka server", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "", delay: 60, wantErr: "Kafka server address is required"},
+		{name: "blank Kafka server", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "  ", delay: 60, wantErr: "Kafka server address is required"},
+		{name: "negative cleanup delay", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: -1, wantErr: "cleanup delay"},
+		{name: "cleanup delay too large", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: 121, wantErr: "cleanup delay"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testFile, apiSrv, kafkaSrv, cleanupDelaySec = tt.testFile, tt.apiSrv, tt.kafkaSrv, tt.delay
+
+			err := validateInputParams()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("validateInputParams() error = %v, want nil", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("validateInputParams() error = %v, want it to contain %q", err, tt.wantErr)
+			}
+			if tt.wantTrimmed && (testFile != "case.json" || apiSrv != "http://127.0.0.1:8080" || kafkaSrv != "localhost:9092") {
+				t.Errorf("parameters were not trimmed: testFile=%q apiSrv=%q kafkaSrv=%q", testFile, apiSrv, kafkaSrv)
+			}
+		})
+	}
+}
