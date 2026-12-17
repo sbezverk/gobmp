@@ -8,6 +8,7 @@ import (
 
 	"github.com/sbezverk/gobmp/pkg/bgp"
 	"github.com/sbezverk/gobmp/pkg/bmp"
+	"github.com/sbezverk/gobmp/pkg/flowspec"
 )
 
 func TestFlowspecJSONProducerRoundTrip(t *testing.T) {
@@ -141,4 +142,55 @@ func TestFlowspecJSONValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Only TCP flags (type 9) and fragment (type 12) have not and match bits, so
+// numeric components ignore those keys whatever their JSON type.
+func TestMakeGenericSpecNotAndMatchByComponentType(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  flowspec.Operator
+	}{
+		{"type 3 ignores string not and match", `{"type":3,"op_val_pairs":[{"operator":{"equal":true,"not":"metadata","match":"metadata"}}]}`,
+			flowspec.Operator{EQBit: true}},
+		{"type 10 ignores boolean not and match", `{"type":10,"op_val_pairs":[{"operator":{"equal":true,"not":true,"match":true}}]}`,
+			flowspec.Operator{EQBit: true}},
+		{"type 3 ignores NotBit", `{"type":3,"op_val_pairs":[{"operator":{"equal":true,"NotBit":true}}]}`,
+			flowspec.Operator{EQBit: true}},
+		{"type 10 ignores string not when type follows op_val_pairs", `{"op_val_pairs":[{"operator":{"equal":true,"not":"metadata"}}],"type":10}`,
+			flowspec.Operator{EQBit: true}},
+		{"type 9 reads not and match", `{"type":9,"op_val_pairs":[{"operator":{"not":true,"match":true}}]}`,
+			flowspec.Operator{NotBit: true, MatchBit: true}},
+		{"type 12 reads not when type follows op_val_pairs", `{"op_val_pairs":[{"operator":{"not":true}}],"type":12}`,
+			flowspec.Operator{NotBit: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var spec map[string]interface{}
+			if err := json.Unmarshal([]byte(tt.input), &spec); err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := makeGenericSpec(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if op := *got.(*flowspec.GenericSpec).OpVal[0].Op; op != tt.want {
+				t.Errorf("makeGenericSpec(%s) operator = %+v, want %+v", tt.input, op, tt.want)
+			}
+		})
+	}
+
+	t.Run("type 9 still rejects a string not", func(t *testing.T) {
+		var spec map[string]interface{}
+		if err := json.Unmarshal([]byte(`{"type":9,"op_val_pairs":[{"operator":{"not":"metadata"}}]}`), &spec); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := makeGenericSpec(spec); err == nil {
+			t.Error("makeGenericSpec error = nil, want an error")
+		}
+	})
 }
