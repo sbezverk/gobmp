@@ -25,6 +25,7 @@ func (p *producer) lsSRv6SID(nlri6 *srv6.SIDNLRI, nextHop string, op int, ph *bm
 		PeerType:   uint8(ph.PeerType),
 		PeerHash:   ph.GetPeerHash(),
 		PeerASN:    ph.PeerAS,
+		LocalASN:   ph.Identity.LocalASN,
 		Timestamp:  ph.GetPeerTimestamp(),
 		DomainID:   nlri6.GetIdentifier(),
 	}

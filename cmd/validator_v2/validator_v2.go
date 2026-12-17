@@ -29,6 +29,7 @@ var (
 	kafkaCA         string
 	kafkaClientCert string
 	kafkaClientKey  string
+	cleanupDelaySec int
 )
 
 func init() {
@@ -39,6 +40,7 @@ func init() {
 	flag.StringVar(&kafkaCA, "kafka-ca", "", "Path to Kafka CA certificate")
 	flag.StringVar(&kafkaClientCert, "kafka-client-cert", "", "Path to Kafka client certificate")
 	flag.StringVar(&kafkaClientKey, "kafka-client-key", "", "Path to Kafka client key")
+	flag.IntVar(&cleanupDelaySec, "cleanup-delay-sec", 60, "Delay in seconds before cleanup")
 }
 
 func validateAndNormalize(f *Fixture) error {
@@ -243,6 +245,10 @@ func main() {
 		glog.Errorf("Kafka server address is required")
 		os.Exit(1)
 	}
+	if cleanupDelaySec < 0 || cleanupDelaySec > 120 {
+		glog.Errorf("cleanup delay must be positive number of seconds between 0 and 120")
+		os.Exit(1)
+	}
 	f, err := os.Open(testFile)
 	if err != nil {
 		glog.Errorf("failed to open test file: %v", err)
@@ -315,8 +321,8 @@ func main() {
 	testErr := validateExpected(msg.Body, fixture.Expect)
 
 	if fixture.Cleanup != nil {
-		// For now just sleep for 60 seconds before clean up to check the router
-		time.Sleep(time.Second * 60)
+		// For now just sleep for cleanupDelaySec seconds before clean up to check the router
+		time.Sleep(time.Second * time.Duration(cleanupDelaySec))
 
 		if err := injectBody(apiSrv, fixture.Cleanup.Path, fixture.Cleanup.Body); err != nil {
 			glog.Errorf("cleanup failed: %v", err)

@@ -81,6 +81,7 @@ type UnicastPrefix struct {
 	PeerIP           string              `json:"peer_ip,omitempty"`
 	PeerType         uint8               `json:"peer_type"`
 	PeerASN          uint32              `json:"peer_asn,omitempty"`
+	LocalASN         uint32              `json:"local_asn,omitempty"`
 	Timestamp        string              `json:"timestamp,omitempty"`
 	Prefix           string              `json:"prefix,omitempty"`
 	PrefixLen        int32               `json:"prefix_len,omitempty"`
@@ -148,6 +149,10 @@ func (u *UnicastPrefix) Equal(ou *UnicastPrefix) (bool, []string) {
 	if u.PeerASN != ou.PeerASN {
 		equal = false
 		diffs = append(diffs, "peer_asn mismatch: "+strconv.Itoa(int(u.PeerASN))+" and "+strconv.Itoa(int(ou.PeerASN)))
+	}
+	if u.LocalASN != ou.LocalASN {
+		equal = false
+		diffs = append(diffs, "local_asn mismatch: "+strconv.Itoa(int(u.LocalASN))+" and "+strconv.Itoa(int(ou.LocalASN)))
 	}
 	if u.Prefix != ou.Prefix {
 		equal = false
@@ -264,6 +269,7 @@ type LSNode struct {
 	PeerIP              string                          `json:"peer_ip,omitempty"`
 	PeerType            uint8                           `json:"peer_type"`
 	PeerASN             uint32                          `json:"peer_asn,omitempty"`
+	LocalASN            uint32                          `json:"local_asn,omitempty"`
 	Timestamp           string                          `json:"timestamp,omitempty"`
 	IGPRouterID         string                          `json:"igp_router_id,omitempty"`
 	RouterID            string                          `json:"router_id,omitempty"`
@@ -315,6 +321,7 @@ type LSLink struct {
 	PeerIP                string                        `json:"peer_ip,omitempty"`
 	PeerType              uint8                         `json:"peer_type"`
 	PeerASN               uint32                        `json:"peer_asn,omitempty"`
+	LocalASN              uint32                        `json:"local_asn,omitempty"`
 	Timestamp             string                        `json:"timestamp,omitempty"`
 	IGPRouterID           string                        `json:"igp_router_id,omitempty"`
 	RouterID              string                        `json:"router_id,omitempty"`
@@ -415,6 +422,7 @@ type MulticastPrefix struct {
 	PeerIP         string              `json:"peer_ip,omitempty"`
 	PeerType       uint8               `json:"peer_type"`
 	PeerASN        uint32              `json:"peer_asn,omitempty"`
+	LocalASN       uint32              `json:"local_asn,omitempty"`
 	Timestamp      string              `json:"timestamp,omitempty"`
 	Prefix         string              `json:"prefix,omitempty"`
 	PrefixLen      int32               `json:"prefix_len,omitempty"`
@@ -449,6 +457,7 @@ type MCASTVPNPrefix struct {
 	PeerIP          string              `json:"peer_ip,omitempty"`
 	PeerType        uint8               `json:"peer_type"`
 	PeerASN         uint32              `json:"peer_asn,omitempty"`
+	LocalASN        uint32              `json:"local_asn,omitempty"`
 	Timestamp       string              `json:"timestamp,omitempty"`
 	RouteType       uint8               `json:"route_type"`
 	RD              string              `json:"rd,omitempty"`
@@ -489,6 +498,7 @@ type RTCPrefix struct {
 	PeerIP            string              `json:"peer_ip,omitempty"`
 	PeerType          uint8               `json:"peer_type"`
 	PeerASN           uint32              `json:"peer_asn,omitempty"`
+	LocalASN          uint32              `json:"local_asn,omitempty"`
 	Timestamp         string              `json:"timestamp,omitempty"`
 	Length            uint8               `json:"length,omitempty"` // Total prefix bits, including the 32-bit Origin AS (RFC 4684 §4).
 	OriginAS          uint32              `json:"origin_as,omitempty"`
@@ -523,6 +533,7 @@ type MUPPrefix struct {
 	PeerIP          string              `json:"peer_ip,omitempty"`
 	PeerType        uint8               `json:"peer_type"`
 	PeerASN         uint32              `json:"peer_asn,omitempty"`
+	LocalASN        uint32              `json:"local_asn,omitempty"`
 	Timestamp       string              `json:"timestamp,omitempty"`
 	IsIPv4          bool                `json:"is_ipv4"`
 	OriginAS        uint32              `json:"origin_as,omitempty"`
@@ -575,6 +586,7 @@ type L3VPNPrefix struct {
 	PeerIP           string              `json:"peer_ip,omitempty"`
 	PeerType         uint8               `json:"peer_type"`
 	PeerASN          uint32              `json:"peer_asn,omitempty"`
+	LocalASN         uint32              `json:"local_asn,omitempty"`
 	Timestamp        string              `json:"timestamp,omitempty"`
 	Prefix           string              `json:"prefix,omitempty"`
 	PrefixLen        int32               `json:"prefix_len,omitempty"`
@@ -620,6 +632,7 @@ type LSPrefix struct {
 	PeerIP                string                        `json:"peer_ip,omitempty"`
 	PeerType              uint8                         `json:"peer_type"`
 	PeerASN               uint32                        `json:"peer_asn,omitempty"`
+	LocalASN              uint32                        `json:"local_asn,omitempty"`
 	Timestamp             string                        `json:"timestamp,omitempty"`
 	IGPRouterID           string                        `json:"igp_router_id,omitempty"`
 	RouterID              string                        `json:"router_id,omitempty"`
@@ -671,6 +684,7 @@ type LSSRv6SID struct {
 	PeerIP               string                        `json:"peer_ip,omitempty"`
 	PeerType             uint8                         `json:"peer_type"`
 	PeerASN              uint32                        `json:"peer_asn,omitempty"`
+	LocalASN             uint32                        `json:"local_asn,omitempty"`
 	Timestamp            string                        `json:"timestamp,omitempty"`
 	IGPRouterID          string                        `json:"igp_router_id,omitempty"`
 	LocalNodeASN         uint32                        `json:"local_node_asn,omitempty"`
@@ -723,6 +737,7 @@ type LSSrPolicyCandidatePath struct {
 	PeerIP            string                      `json:"peer_ip,omitempty"`
 	PeerType          uint8                       `json:"peer_type"`
 	PeerASN           uint32                      `json:"peer_asn,omitempty"`
+	LocalASN          uint32                      `json:"local_asn,omitempty"`
 	Timestamp         string                      `json:"timestamp,omitempty"`
 	IGPRouterID       string                      `json:"igp_router_id,omitempty"`
 	LocalNodeASN      uint32                      `json:"local_node_asn,omitempty"`
@@ -768,6 +783,7 @@ type LSOpaque struct {
 	PeerIP     string `json:"peer_ip,omitempty"`
 	PeerType   uint8  `json:"peer_type"`
 	PeerASN    uint32 `json:"peer_asn,omitempty"`
+	LocalASN   uint32 `json:"local_asn,omitempty"`
 	Timestamp  string `json:"timestamp,omitempty"`
 	Nexthop    string `json:"nexthop,omitempty"`
 	// SAFI is the BGP-LS SAFI the NLRI was carried under (71, 72 or 80).
@@ -805,6 +821,7 @@ type EVPNPrefix struct {
 	PeerIP         string              `json:"peer_ip,omitempty"`
 	PeerType       uint8               `json:"peer_type"`
 	PeerASN        uint32              `json:"peer_asn,omitempty"`
+	LocalASN       uint32              `json:"local_asn,omitempty"`
 	Timestamp      string              `json:"timestamp,omitempty"`
 	IsIPv4         bool                `json:"is_ipv4"`
 	OriginAS       uint32              `json:"origin_as,omitempty"`
@@ -854,6 +871,7 @@ type VPLSPrefix struct {
 	PeerIP         string              `json:"peer_ip,omitempty"`
 	PeerType       uint8               `json:"peer_type"`
 	PeerASN        uint32              `json:"peer_asn,omitempty"`
+	LocalASN       uint32              `json:"local_asn,omitempty"`
 	Timestamp      string              `json:"timestamp,omitempty"`
 	IsIPv4         bool                `json:"is_ipv4"`
 	OriginAS       uint32              `json:"origin_as,omitempty"`
@@ -907,6 +925,7 @@ type SRPolicy struct {
 	PeerIP         string                  `json:"peer_ip,omitempty"`
 	PeerType       uint8                   `json:"peer_type"`
 	PeerASN        uint32                  `json:"peer_asn,omitempty"`
+	LocalASN       uint32                  `json:"local_asn,omitempty"`
 	Timestamp      string                  `json:"timestamp,omitempty"`
 	IsIPv4         bool                    `json:"is_ipv4"`
 	OriginAS       uint32                  `json:"origin_as,omitempty"`
@@ -947,6 +966,7 @@ type Flowspec struct {
 	PeerIP         string              `json:"peer_ip,omitempty"`
 	PeerType       uint8               `json:"peer_type"`
 	PeerASN        uint32              `json:"peer_asn,omitempty"`
+	LocalASN       uint32              `json:"local_asn,omitempty"`
 	Timestamp      string              `json:"timestamp,omitempty"`
 	IsIPv4         bool                `json:"is_ipv4"`
 	OriginAS       uint32              `json:"origin_as,omitempty"`
@@ -983,6 +1003,7 @@ type Stats struct {
 	PeerType                   uint8  `json:"peer_type"`
 	RemoteBGPID                string `json:"remote_bgp_id,omitempty"`
 	RemoteASN                  uint32 `json:"remote_asn,omitempty"`
+	LocalASN                   uint32 `json:"local_asn,omitempty"`
 	RemoteIP                   string `json:"remote_ip,omitempty"`
 	PeerRD                     string `json:"peer_rd,omitempty"`
 	Timestamp                  string `json:"timestamp,omitempty"`
