@@ -224,18 +224,18 @@ func checkSession(apiSrv, path string) error {
 func validateInputParams() error {
 	testFile = strings.TrimSpace(testFile)
 	if testFile == "" {
-		return fmt.Errorf("test file name is required")
+		return fmt.Errorf("missing required test file name")
 	}
 	apiSrv = strings.TrimSpace(apiSrv)
 	if apiSrv == "" {
-		return fmt.Errorf("API server address is required")
+		return fmt.Errorf("missing required API server address")
 	}
 	if _, err := url.Parse(apiSrv); err != nil {
 		return fmt.Errorf("invalid API server address: %v", err)
 	}
 	kafkaSrv = strings.TrimSpace(kafkaSrv)
 	if kafkaSrv == "" {
-		return fmt.Errorf("Kafka server address is required")
+		return fmt.Errorf("missing required Kafka server address")
 	}
 	if cleanupDelaySec < 0 || cleanupDelaySec > 120 {
 		return fmt.Errorf("cleanup delay must be positive number of seconds between 0 and 120")
