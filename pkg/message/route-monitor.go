@@ -123,21 +123,9 @@ func attributeErrorOperation(update *bgp.Update, afi uint16, safi uint8) int {
 	return AddPrefix
 }
 
-// isEndOfRIB reports whether update has the RFC 4724 Section 2 End-of-RIB
-// shape: no withdrawn routes, no NLRI, and either no path attributes (IPv4
-// unicast) or only an MP_UNREACH_NLRI carrying just AFI and SAFI.
 func isEndOfRIB(update *bgp.Update) bool {
-	if update.WithdrawnRoutesLength != 0 || len(update.NLRI) != 0 {
-		return false
-	}
-	switch len(update.PathAttributes) {
-	case 0:
-		return true
-	case 1:
-		attr := update.PathAttributes[0]
-		return attr.AttributeType == bgp.MP_UNREACH_NLRI && len(attr.Attribute) == 3
-	}
-	return false
+	_, _, ok := endOfRIBFamily(update)
+	return ok
 }
 
 func (p *producer) processMPUnreach(attribute []byte, ph *bmp.PerPeerHeader, update *bgp.Update) {
