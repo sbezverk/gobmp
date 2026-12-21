@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/IBM/sarama v1.60.2
-	github.com/go-test/deep v1.1.2
+	github.com/go-test/deep v1.2.0
 	github.com/golang/glog v1.2.5
 	github.com/nats-io/nats.go v1.56.0
 	github.com/sbezverk/tools v0.0.0-20261209083649-3111c336eb50
