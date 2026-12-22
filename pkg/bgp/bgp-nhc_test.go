@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -122,6 +123,106 @@ func TestUnmarshalNHCBGPIDDiscardRules(t *testing.T) {
 			t.Fatalf("duplicate BGPID was retained: %+v", nhc.Characteristics)
 		}
 	})
+}
+
+func TestUnmarshalNHCELCv3(t *testing.T) {
+	nextHop := []byte{198, 51, 100, 1}
+	other := nhcTLV(NHCCharacteristicIFIT, []byte{0xaa})
+	tests := map[string]struct {
+		tlvs      [][]byte
+		want      bool
+		kept      int
+		discarded uint16
+	}{
+		"valid":                  {[][]byte{nhcTLV(NHCCharacteristicELCv3, nil), other}, true, 2, 0},
+		"absent":                 {[][]byte{other}, false, 1, 0},
+		"non-zero length":        {[][]byte{nhcTLV(NHCCharacteristicELCv3, []byte{1}), other}, false, 1, 1},
+		"duplicate":              {[][]byte{nhcTLV(NHCCharacteristicELCv3, nil), nhcTLV(NHCCharacteristicELCv3, nil), other}, true, 2, 1},
+		"valid after malformed":  {[][]byte{nhcTLV(NHCCharacteristicELCv3, []byte{1}), nhcTLV(NHCCharacteristicELCv3, nil), other}, false, 1, 2},
+		"malformed second is ok": {[][]byte{nhcTLV(NHCCharacteristicELCv3, nil), nhcTLV(NHCCharacteristicELCv3, []byte{1}), other}, true, 2, 1},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			nhc, err := UnmarshalNHC(nhcValue(1, 4, nextHop, tt.tlvs...))
+			if err != nil {
+				t.Fatalf("UnmarshalNHC: %v", err)
+			}
+			if nhc.ELCv3 != tt.want || len(nhc.Characteristics) != tt.kept || nhc.DiscardedCharacteristics != tt.discarded {
+				t.Fatalf("ELCv3 = %t, kept %d, discarded %d, want %t, %d, %d", nhc.ELCv3, len(nhc.Characteristics), nhc.DiscardedCharacteristics, tt.want, tt.kept, tt.discarded)
+			}
+		})
+	}
+}
+
+func TestNHCDiscardELCv3(t *testing.T) {
+	nextHop := []byte{198, 51, 100, 1}
+	nhc, err := UnmarshalNHC(nhcValue(1, 1, nextHop, nhcTLV(NHCCharacteristicELCv3, nil), nhcTLV(NHCCharacteristicIFIT, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !nhc.DiscardELCv3() || nhc.ELCv3 || len(nhc.Characteristics) != 1 || nhc.Characteristics[0].Code != NHCCharacteristicIFIT || nhc.DiscardedCharacteristics != 1 {
+		t.Fatalf("ELCv3 was not removed on its own: %+v", nhc)
+	}
+	nhc, err = UnmarshalNHC(nhcValue(1, 1, nextHop, nhcTLV(NHCCharacteristicELCv3, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nhc.DiscardELCv3() {
+		t.Fatalf("DiscardELCv3 reported remaining characteristics: %+v", nhc)
+	}
+}
+
+func TestUnmarshalNHCNNHN(t *testing.T) {
+	nextHop := []byte{198, 51, 100, 1}
+	other := nhcTLV(NHCCharacteristicIFIT, []byte{0xaa})
+	valid := []byte{192, 0, 2, 1, 192, 0, 2, 11, 192, 0, 2, 10}
+	tests := map[string]struct {
+		tlvs      [][]byte
+		want      *NHCNNHN
+		kept      int
+		discarded uint16
+	}{
+		"valid, order kept": {[][]byte{nhcTLV(NHCCharacteristicNNHN, valid), other}, &NHCNNHN{"192.0.2.1", []string{"192.0.2.11", "192.0.2.10"}}, 2, 0},
+		"single":            {[][]byte{nhcTLV(NHCCharacteristicNNHN, valid[:8]), other}, &NHCNNHN{"192.0.2.1", []string{"192.0.2.11"}}, 2, 0},
+		"duplicate ID":      {[][]byte{nhcTLV(NHCCharacteristicNNHN, append(append([]byte{}, valid...), 192, 0, 2, 11)), other}, &NHCNNHN{"192.0.2.1", []string{"192.0.2.11", "192.0.2.10"}}, 2, 0},
+		"empty":             {[][]byte{nhcTLV(NHCCharacteristicNNHN, nil), other}, nil, 1, 1},
+		"next hop only":     {[][]byte{nhcTLV(NHCCharacteristicNNHN, valid[:4]), other}, nil, 1, 1},
+		"not multiple of 4": {[][]byte{nhcTLV(NHCCharacteristicNNHN, valid[:10]), other}, nil, 1, 1},
+		"second instance":   {[][]byte{nhcTLV(NHCCharacteristicNNHN, valid[:8]), nhcTLV(NHCCharacteristicNNHN, valid), other}, &NHCNNHN{"192.0.2.1", []string{"192.0.2.11"}}, 2, 1},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			nhc, err := UnmarshalNHC(nhcValue(1, 1, nextHop, tt.tlvs...))
+			if err != nil {
+				t.Fatalf("UnmarshalNHC: %v", err)
+			}
+			if !reflect.DeepEqual(nhc.NNHN, tt.want) || len(nhc.Characteristics) != tt.kept || nhc.DiscardedCharacteristics != tt.discarded {
+				t.Fatalf("NNHN = %+v, kept %d, discarded %d, want %+v, %d, %d", nhc.NNHN, len(nhc.Characteristics), nhc.DiscardedCharacteristics, tt.want, tt.kept, tt.discarded)
+			}
+		})
+	}
+}
+
+func TestNHCNNHNAndELCv3JSON(t *testing.T) {
+	nhc, err := UnmarshalNHC(nhcValue(1, 4, []byte{198, 51, 100, 1},
+		nhcTLV(NHCCharacteristicELCv3, nil),
+		nhcTLV(NHCCharacteristicNNHN, []byte{192, 0, 2, 1, 192, 0, 2, 10})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(nhc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"elcv3":true`,
+		`"nnhn":{"next_hop_bgp_id":"192.0.2.1","next_next_hop_bgp_ids":["192.0.2.10"]}`,
+		`"characteristics":[{"code":1,"length":0},{"code":2,"length":8,`,
+	} {
+		if !strings.Contains(string(encoded), want) {
+			t.Fatalf("%s missing from JSON: %s", want, encoded)
+		}
+	}
 }
 
 func TestNHCSemanticallyMatchesNextHop(t *testing.T) {

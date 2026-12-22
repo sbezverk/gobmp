@@ -4,6 +4,16 @@ Message updates and major project changes should be documented here.
 
 ## [Unreleased]
 
+### 2026-12-23
+
+#### Added
+
+- NHC attribute (RFC 10093): `base_attrs.nhc` now carries `elcv3` (draft-ietf-idr-elc) and `nnhn`, with `next_hop_bgp_id` and `next_next_hop_bgp_ids` (draft-ietf-idr-next-next-hop-nodes). Both are omitted when absent, and the raw TLVs stay in `characteristics`
+
+#### Changed
+
+- A malformed or repeated ELCv3 or NNHN, and an ELCv3 on a route whose address family has no embedded labels, is removed from `characteristics` and counted in `discarded_characteristics`. If nothing is left, `nhc` is omitted and `nhc_empty` is set. `nhc_attr` still has the received octets
+
 ### 2026-12-11
 
 #### Added
