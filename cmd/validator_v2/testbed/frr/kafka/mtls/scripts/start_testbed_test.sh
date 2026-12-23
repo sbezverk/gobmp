@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/.."
+script_dir=$(cd "$(dirname "$0")" && pwd)
+start_script="$script_dir/start_testbed.sh"
+cd "$script_dir/../../../../../../.."
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -118,7 +120,7 @@ run_case() {
     echo "$result" > "$scratch/$name/exit"
 }
 
-run_case healthy 10s build/start_frr_testbed.sh
+run_case healthy 10s "$start_script"
 if [[ $(cat "$scratch/healthy/exit") != 0 || ! -e "$scratch/healthy/collector" ]]; then
     cat "$scratch/healthy/output.log" >&2
     echo "healthy startup did not start the collector" >&2
@@ -130,7 +132,7 @@ grep -Fq -- "up --detach --no-deps --no-recreate gobmp" "$scratch/healthy/comman
 [[ $(cat "$scratch/healthy/inspects") == 2 ]]
 
 for name in missing_daemon absent_daemon stale_logs_live_down startup_phase restart_pending injector_bgp_down command_error parse_error blocked_query; do
-    run_case "$name" 1s build/start_frr_testbed.sh
+    run_case "$name" 1s "$start_script"
     if [[ $(cat "$scratch/$name/exit") != 124 || -e "$scratch/$name/collector" ]]; then
         cat "$scratch/$name/output.log" >&2
         echo "$name incorrectly allowed collector startup" >&2
@@ -138,17 +140,17 @@ for name in missing_daemon absent_daemon stale_logs_live_down startup_phase rest
     fi
 done
 
-run_case existing_collector 10s build/start_frr_testbed.sh
+run_case existing_collector 10s "$start_script"
 [[ $(cat "$scratch/existing_collector/exit") != 0 ]]
 ! grep -q -- " up " "$scratch/existing_collector/commands.log"
 
-run_case identity_changed 10s build/start_frr_testbed.sh
+run_case identity_changed 10s "$start_script"
 [[ $(cat "$scratch/identity_changed/exit") != 0 ]]
 grep -Fq "FRR container identity changed" "$scratch/identity_changed/output.log"
 
 # Behavioral negative control: removing phase 1's --no-deps follows the actual
 # dependency edge into gobmp; the real absence guard must catch the early start.
-sed 's/--detach --no-deps zoo/--detach zoo/' build/start_frr_testbed.sh > "$scratch/without-no-deps.sh"
+sed 's/--detach --no-deps zoo/--detach zoo/' "$start_script" > "$scratch/without-no-deps.sh"
 run_case without_no_deps 10s "$scratch/without-no-deps.sh"
 [[ $(cat "$scratch/without_no_deps/exit") != 0 ]]
 [[ -e "$scratch/without_no_deps/collector" ]]

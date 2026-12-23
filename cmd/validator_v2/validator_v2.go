@@ -25,21 +25,38 @@ var (
 	testFile        string
 	apiSrv          string
 	kafkaSrv        string
-	kafkaTLS        bool
-	kafkaCA         string
-	kafkaClientCert string
-	kafkaClientKey  string
+	natsSrv         string
+	enableTLS       bool
+	serverCA        string
+	clientCert      string
+	clientKey       string
 	cleanupDelaySec int
 )
+
+type Msg interface {
+	GetTimestamp() time.Time
+	GetBody() map[string]any
+	GetTopic() string
+	GetRaw() []byte
+}
+
+type Consumer interface {
+	Name() string
+	Start() error
+	Stop()
+	GetMsgCh() chan Msg
+	GetErrCh() chan error
+}
 
 func init() {
 	flag.StringVar(&testFile, "test-file", "", "Path to the test file")
 	flag.StringVar(&apiSrv, "api-srv", "", "API server address")
 	flag.StringVar(&kafkaSrv, "kafka-srv", "", "Kafka server address")
-	flag.BoolVar(&kafkaTLS, "kafka-tls", false, "Enable TLS for Kafka connection")
-	flag.StringVar(&kafkaCA, "kafka-ca", "", "Path to Kafka CA certificate")
-	flag.StringVar(&kafkaClientCert, "kafka-client-cert", "", "Path to Kafka client certificate")
-	flag.StringVar(&kafkaClientKey, "kafka-client-key", "", "Path to Kafka client key")
+	flag.StringVar(&natsSrv, "nats-srv", "", "NATS server address")
+	flag.BoolVar(&enableTLS, "enable-tls", false, "Enable TLS for a connection to the messaging server")
+	flag.StringVar(&serverCA, "server-ca", "", "Path to the messaging server CA certificate")
+	flag.StringVar(&clientCert, "client-cert", "", "Path to the messaging server client certificate")
+	flag.StringVar(&clientKey, "client-key", "", "Path to the messaging server client key")
 	flag.IntVar(&cleanupDelaySec, "cleanup-delay-sec", 60, "Delay in seconds before cleanup")
 }
 
@@ -234,8 +251,24 @@ func validateInputParams() error {
 		return fmt.Errorf("invalid API server address: %v", err)
 	}
 	kafkaSrv = strings.TrimSpace(kafkaSrv)
-	if kafkaSrv == "" {
-		return fmt.Errorf("missing required Kafka server address")
+	natsSrv = strings.TrimSpace(natsSrv)
+	if kafkaSrv == "" && natsSrv == "" {
+		return fmt.Errorf("missing required messaging server address")
+	}
+	if kafkaSrv != "" && natsSrv != "" {
+		return fmt.Errorf("cannot specify both Kafka and NATS server addresses")
+	}
+	if natsSrv != "" {
+		url, err := url.Parse(natsSrv)
+		if err != nil {
+			return fmt.Errorf("invalid NATS server address: %v", err)
+		}
+		if url.Scheme != "nats" && url.Scheme != "tls" {
+			return fmt.Errorf("invalid NATS server scheme: %s", url.Scheme)
+		}
+		if enableTLS && url.Scheme != "tls" {
+			return fmt.Errorf("NATS server scheme must be 'tls' when TLS is enabled")
+		}
 	}
 	if cleanupDelaySec < 0 || cleanupDelaySec > 120 {
 		return fmt.Errorf("cleanup delay must be positive number of seconds between 0 and 120")
@@ -288,21 +321,38 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(fixture.Observe.timeoutSec)*time.Second)
 	defer cancel()
-	consumer, err := createKafkaConsumer(ctx, kafkaSrv, fixture.Observe.Topic, kafka_consumer.NewKafkaConsumerWithOpts)
-	if err != nil {
-		glog.Errorf("%v", err)
+
+	var consumer Consumer
+	switch {
+	case kafkaSrv != "":
+		consumer, err = createKafkaConsumer(ctx, kafkaSrv, fixture.Observe.Topic, kafka_consumer.NewKafkaConsumerWithOpts)
+		if err != nil {
+			glog.Errorf("%v", err)
+			os.Exit(1)
+		}
+	case natsSrv != "":
+		consumer, err = createNATSConsumer(ctx, natsSrv, fixture.Observe.Topic)
+		if err != nil {
+			glog.Errorf("%v", err)
+			os.Exit(1)
+		}
+	default:
+		glog.Errorf("no valid messaging server specified")
 		os.Exit(1)
 	}
-	consumer.Start()
+
+	if consumer == nil {
+		glog.Errorf("failed to create consumer")
+		os.Exit(1)
+	}
+	if err := consumer.Start(); err != nil {
+		glog.Errorf("failed to start %s consumer: %v", consumer.Name(), err)
+		os.Exit(1)
+	}
 	defer consumer.Stop()
 
-	msgCh := make(chan observedKafkaMessage, 100)
-	errCh := make(chan error, 1)
-	topicsDescr := consumer.GetTopics()
-	// There is a single topic, so use index 0 to get the batch channel
-	batchCh := topicsDescr[0].BatchChannel
-
-	go process(ctx, batchCh, msgCh, errCh)
+	msgCh := consumer.GetMsgCh()
+	errCh := consumer.GetErrCh()
 
 	notBefore := time.Now().UTC()
 
@@ -318,10 +368,10 @@ func main() {
 	}
 
 	if glog.V(3) {
-		glog.Infof("Received message: topic=%s partition=%d offset=%d timestamp=%s body=%s", msg.Topic, msg.Partition, msg.Offset, msg.Timestamp.Format(time.RFC3339), string(msg.Raw))
+		glog.Infof("Received message: topic=%s timestamp=%s body=%s", msg.GetTopic(), msg.GetTimestamp().Format(time.RFC3339), string(msg.GetRaw()))
 	}
 
-	testErr := validateExpected(msg.Body, fixture.Expect)
+	testErr := validateExpected(msg.GetBody(), fixture.Expect)
 
 	if fixture.Cleanup != nil {
 		// For now just sleep for cleanupDelaySec seconds before clean up to check the router
@@ -341,91 +391,26 @@ func main() {
 	}
 }
 
-func process(ctx context.Context, batchCh <-chan []kafka_consumer.Message, msgCh chan<- observedKafkaMessage, errCh chan<- error) {
-	for {
-		select {
-		case <-ctx.Done():
-			glog.Info("shutdown signal received")
-			return
-
-		case batch, ok := <-batchCh:
-			if !ok {
-				glog.Info("batch channel closed")
-				select {
-				case errCh <- fmt.Errorf("batch channel closed"):
-				case <-ctx.Done():
-				}
-				return
-			}
-
-			// Process each message individually (not bulk) since we need Read-Modify-Write
-			for _, msg := range batch {
-				if len(msg.Msg.Value) == 0 {
-					msg.AckCh <- fmt.Errorf("empty message value") // Acknowledge message even if we fail to process it to avoid blocking the consumer
-					select {
-					case errCh <- fmt.Errorf("empty message value"):
-					case <-ctx.Done():
-						return
-					}
-					continue
-				}
-				bmpMsg, err := decodeKafkaJSON(msg.Msg.Value)
-				if err != nil {
-					msg.AckCh <- fmt.Errorf("failed to unmarshal kafka message (len=%d): %v", len(msg.Msg.Value), err) // Acknowledge message even if we fail to process it to avoid blocking the consumer
-					select {
-					case errCh <- fmt.Errorf("failed to unmarshal kafka message (len=%d): %v", len(msg.Msg.Value), err):
-					case <-ctx.Done():
-						return
-					}
-					continue
-				}
-				ts := msg.Msg.Timestamp
-				if ts.IsZero() {
-					ts = time.Now()
-				}
-				msg.AckCh <- nil
-				select {
-				case msgCh <- observedKafkaMessage{
-					Topic:     msg.Msg.Topic,
-					Partition: msg.Msg.Partition,
-					Offset:    msg.Msg.Offset,
-					Body:      bmpMsg,
-					Timestamp: ts.UTC(),
-					Raw:       msg.Msg.Value,
-				}:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}
-	}
-}
-
-func decodeKafkaJSON(b []byte) (map[string]any, error) {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-
-	var msg map[string]any
-	if err := dec.Decode(&msg); err != nil {
-		return nil, err
-	}
-	return msg, nil
-}
-
-func waitForMessage(ctx context.Context, msgCh <-chan observedKafkaMessage, errCh <-chan error, notBefore time.Time, match map[string]any) (observedKafkaMessage, error) {
+func waitForMessage(ctx context.Context, msgCh <-chan Msg, errCh <-chan error, notBefore time.Time, match map[string]any) (Msg, error) {
 messages:
 	for {
 		select {
 		case <-ctx.Done():
-			return observedKafkaMessage{}, fmt.Errorf("timeout waiting for message")
+			return nil, fmt.Errorf("timeout waiting for message")
 		case err := <-errCh:
-			return observedKafkaMessage{}, fmt.Errorf("error from consumer: %v", err)
-		case msg := <-msgCh:
-			if msg.Timestamp.Before(notBefore) {
+			return nil, fmt.Errorf("error from consumer: %v", err)
+		case msg, ok := <-msgCh:
+			if !ok {
+				return nil, fmt.Errorf("consumer message channel closed")
+			}
+			if msg == nil {
+				continue // Ignore nil messages
+			}
+			if msg.GetTimestamp().Before(notBefore) {
 				continue // Ignore messages that were received before the injection
 			}
 			for k, v := range match {
-				if msgVal, ok := msg.Body[k]; !ok || !valueEqual(msgVal, v) {
+				if msgVal, ok := msg.GetBody()[k]; !ok || !valueEqual(msgVal, v) {
 					continue messages // This message does not match the criteria, keep waiting
 				}
 			}
@@ -613,50 +598,31 @@ func valueAtPath(msg map[string]any, path string) (any, bool) {
 
 func validateTLSParams() (*tls.Config, error) {
 	var tlsCfg *tls.Config
-	if kafkaTLS {
+	if enableTLS {
 		var err error
-		tlsCfg, err = kafka.NewTLSConfig(kafkaCA, kafkaClientCert, kafkaClientKey)
+		tlsCfg, err = kafka.NewTLSConfig(serverCA, clientCert, clientKey)
 		if err != nil {
-			return nil, fmt.Errorf("failed to create Kafka TLS config: %v", err)
+			return nil, fmt.Errorf("failed to create a messaging server TLS config: %v", err)
 		}
 	} else {
-		if kafkaCA != "" {
-			return nil, fmt.Errorf("kafka CA file specified but TLS is not enabled")
+		if serverCA != "" {
+			return nil, fmt.Errorf("messaging server CA file specified but TLS is not enabled")
 		}
-		if kafkaClientCert != "" || kafkaClientKey != "" {
-			return nil, fmt.Errorf("kafka client certificate or key specified but TLS is not enabled")
+		if clientCert != "" || clientKey != "" {
+			return nil, fmt.Errorf("messaging server client's certificate or key specified but TLS is not enabled")
 		}
 	}
 
 	return tlsCfg, nil
 }
 
-func kafkaConsumerOptions() ([]kafka_consumer.KafkaConsumerOption, error) {
-	tlsCfg, err := validateTLSParams()
-	if err != nil {
+func decodeJSON(b []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+
+	var msg map[string]any
+	if err := dec.Decode(&msg); err != nil {
 		return nil, err
 	}
-	if tlsCfg == nil {
-		return nil, nil
-	}
-	return []kafka_consumer.KafkaConsumerOption{kafka_consumer.WithTLSConfig(tlsCfg)}, nil
-}
-
-type kafkaConsumerFactory func(context.Context, string, string, *kafka_consumer.KafkaConsumerConfig, ...kafka_consumer.KafkaConsumerOption) (kafka_consumer.KafkaConsumer, error)
-
-func createKafkaConsumer(ctx context.Context, broker, topic string, factory kafkaConsumerFactory) (kafka_consumer.KafkaConsumer, error) {
-	opts, err := kafkaConsumerOptions()
-	if err != nil {
-		return nil, fmt.Errorf("TLS validation failed: %w", err)
-	}
-	kafkaCfg := kafka_consumer.KafkaConsumerConfig{
-		Brokers:        []string{broker},
-		ConsumerGroups: []string{"gobmp_validator"},
-		Topics:         []string{topic},
-	}
-	consumer, err := factory(ctx, "gobmp_validator", "gobmp_validator_group_"+strconv.FormatInt(time.Now().UnixNano(), 10), &kafkaCfg, opts...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create Kafka consumer: %w", err)
-	}
-	return consumer, nil
+	return msg, nil
 }
