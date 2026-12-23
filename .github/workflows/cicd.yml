@@ -439,7 +439,10 @@ jobs:
   # Validator v2 Integration Tests (bgpinjector-driven cEOS)
   # ==============================================================================
   integration_tests_validator_v2_ceos:
-    needs: [tests]
+    # Runs after the first wave of integration jobs to cap their concurrency at 4.
+    # !cancelled() keeps it running when a first wave job fails; tests must still pass.
+    needs: [tests, integration_tests_frr_validator_v2_kafka_mtls, integration_tests_frr_validator_v2_kafka_notls, integration_tests_frr_validator_v2_nats_notls, integration_tests_validator_v2]
+    if: ${{ !cancelled() && needs.tests.result == 'success' }}
     strategy:
         matrix:
           os: [ubuntu-latest]
@@ -550,7 +553,10 @@ jobs:
   # Validator v2 Integration Tests (bgpinjector-driven bgpls)
   # ==============================================================================
   integration_tests_validator_v2_bgpls:
-    needs: [tests]
+    # Runs after the first wave of integration jobs to cap their concurrency at 4.
+    # !cancelled() keeps it running when a first wave job fails; tests must still pass.
+    needs: [tests, integration_tests_frr_validator_v2_kafka_mtls, integration_tests_frr_validator_v2_kafka_notls, integration_tests_frr_validator_v2_nats_notls, integration_tests_validator_v2]
+    if: ${{ !cancelled() && needs.tests.result == 'success' }}
     strategy:
         matrix:
           os: [ubuntu-latest]
@@ -629,7 +635,10 @@ jobs:
   # Validator v2 BGP-MUP Integration Tests (GoBGP-driven, AFI/SAFI 1/85 and 2/85)
   # ==============================================================================
   integration_tests_validator_v2_mup:
-    needs: [tests]
+    # Runs after the first wave of integration jobs to cap their concurrency at 4.
+    # !cancelled() keeps it running when a first wave job fails; tests must still pass.
+    needs: [tests, integration_tests_frr_validator_v2_kafka_mtls, integration_tests_frr_validator_v2_kafka_notls, integration_tests_frr_validator_v2_nats_notls, integration_tests_validator_v2]
+    if: ${{ !cancelled() && needs.tests.result == 'success' }}
     strategy:
         matrix:
           os: [ubuntu-latest]
