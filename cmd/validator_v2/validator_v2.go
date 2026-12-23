@@ -322,31 +322,9 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(fixture.Observe.timeoutSec)*time.Second)
 	defer cancel()
 
-	var consumer Consumer
-	switch {
-	case kafkaSrv != "":
-		consumer, err = createKafkaConsumer(ctx, kafkaSrv, fixture.Observe.Topic, kafka_consumer.NewKafkaConsumerWithOpts)
-		if err != nil {
-			glog.Errorf("%v", err)
-			os.Exit(1)
-		}
-	case natsSrv != "":
-		consumer, err = createNATSConsumer(ctx, natsSrv, fixture.Observe.Topic)
-		if err != nil {
-			glog.Errorf("%v", err)
-			os.Exit(1)
-		}
-	default:
-		glog.Errorf("no valid messaging server specified")
-		os.Exit(1)
-	}
-
-	if consumer == nil {
-		glog.Errorf("failed to create consumer")
-		os.Exit(1)
-	}
-	if err := consumer.Start(); err != nil {
-		glog.Errorf("failed to start %s consumer: %v", consumer.Name(), err)
+	consumer, err := startConsumer(ctx, fixture.Observe.Topic, kafka_consumer.NewKafkaConsumerWithOpts)
+	if err != nil {
+		glog.Errorf("%v", err)
 		os.Exit(1)
 	}
 	defer consumer.Stop()
@@ -389,6 +367,29 @@ func main() {
 		glog.Infof("Test '%s' executed successfully", fixture.Name)
 		os.Exit(0)
 	}
+}
+
+// startConsumer creates and starts the consumer for the messaging server selected by
+// the --kafka-srv or --nats-srv flag.
+func startConsumer(ctx context.Context, topic string, factory kafkaConsumerFactory) (Consumer, error) {
+	var consumer Consumer
+	var err error
+	switch {
+	case kafkaSrv != "":
+		consumer, err = createKafkaConsumer(ctx, kafkaSrv, topic, factory)
+	case natsSrv != "":
+		consumer, err = createNATSConsumer(ctx, natsSrv, topic)
+	default:
+		return nil, fmt.Errorf("no valid messaging server specified")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := consumer.Start(); err != nil {
+		return nil, fmt.Errorf("failed to start %s consumer: %v", consumer.Name(), err)
+	}
+
+	return consumer, nil
 }
 
 func waitForMessage(ctx context.Context, msgCh <-chan Msg, errCh <-chan error, notBefore time.Time, match map[string]any) (Msg, error) {

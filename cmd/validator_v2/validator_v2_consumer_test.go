@@ -359,3 +359,165 @@ func TestValidateInputParamsNATS(t *testing.T) {
 		})
 	}
 }
+
+func TestStartConsumer(t *testing.T) {
+	origKafkaSrv, origNATSSrv := kafkaSrv, natsSrv
+	t.Cleanup(func() { kafkaSrv, natsSrv = origKafkaSrv, origNATSSrv })
+	setTLSParamsForTest(t, false, "", "", "")
+
+	okFactory := func(context.Context, string, string, *kafka_consumer.KafkaConsumerConfig, ...kafka_consumer.KafkaConsumerOption) (kafka_consumer.KafkaConsumer, error) {
+		return &fakeKafkaConsumer{topics: []kafka_consumer.TopicDescr{{Name: "t", BatchChannel: make(chan []kafka_consumer.Message)}}}, nil
+	}
+	errFactory := func(context.Context, string, string, *kafka_consumer.KafkaConsumerConfig, ...kafka_consumer.KafkaConsumerOption) (kafka_consumer.KafkaConsumer, error) {
+		return nil, errors.New("broker unavailable")
+	}
+	nilFactory := func(context.Context, string, string, *kafka_consumer.KafkaConsumerConfig, ...kafka_consumer.KafkaConsumerOption) (kafka_consumer.KafkaConsumer, error) {
+		return nil, nil
+	}
+
+	tests := []struct {
+		name     string
+		kafka    string
+		nats     string
+		factory  kafkaConsumerFactory
+		wantName string
+		wantErr  string
+	}{
+		{name: "kafka", kafka: "kafka:9092", factory: okFactory, wantName: "kafka"},
+		{name: "kafka factory error", kafka: "kafka:9092", factory: errFactory, wantErr: "broker unavailable"},
+		{name: "kafka factory returns no consumer", kafka: "kafka:9092", factory: nilFactory, wantErr: "failed to create Kafka consumer"},
+		{name: "nats invalid address", nats: "http://127.0.0.1:4222", factory: okFactory, wantErr: "unsupported scheme"},
+		{name: "nats server unreachable", nats: "nats://127.0.0.1:1", factory: okFactory, wantErr: "failed to start nats consumer"},
+		{name: "no server", factory: okFactory, wantErr: "no valid messaging server specified"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			kafkaSrv, natsSrv = tt.kafka, tt.nats
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			c, err := startConsumer(ctx, "t", tt.factory)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("startConsumer() error = %v, want it to contain %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("startConsumer() error = %v", err)
+			}
+			defer c.Stop()
+			if c.Name() != tt.wantName {
+				t.Errorf("Name() = %q, want %q", c.Name(), tt.wantName)
+			}
+		})
+	}
+}
+
+func TestProcessMsgStopsWhenResultsCannotBeDelivered(t *testing.T) {
+	validJSON := []byte(`{"action":"add"}`)
+	tests := []struct {
+		name string
+		run  func(ctx context.Context, ackCh chan error, done chan<- struct{})
+	}{
+		{name: "kafka empty value", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+			batchCh := make(chan []kafka_consumer.Message, 1)
+			batchCh <- []kafka_consumer.Message{{Msg: &sarama.ConsumerMessage{}, AckCh: ackCh}}
+			processKafkaMsg(ctx, batchCh, make(chan Msg), make(chan error))
+			close(done)
+		}},
+		{name: "kafka invalid JSON", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+			batchCh := make(chan []kafka_consumer.Message, 1)
+			batchCh <- []kafka_consumer.Message{{Msg: &sarama.ConsumerMessage{Value: []byte(`{`)}, AckCh: ackCh}}
+			processKafkaMsg(ctx, batchCh, make(chan Msg), make(chan error))
+			close(done)
+		}},
+		{name: "kafka valid message", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+			batchCh := make(chan []kafka_consumer.Message, 1)
+			batchCh <- []kafka_consumer.Message{{Msg: &sarama.ConsumerMessage{Value: validJSON}, AckCh: ackCh}}
+			processKafkaMsg(ctx, batchCh, make(chan Msg), make(chan error))
+			close(done)
+		}},
+		{name: "nats nil message", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+			batchCh := make(chan []nats_consumer.Message, 1)
+			batchCh <- []nats_consumer.Message{{AckCh: ackCh}}
+			processNATSMsg(ctx, batchCh, make(chan Msg), make(chan error))
+			close(done)
+		}},
+		{name: "nats empty data", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+			batchCh := make(chan []nats_consumer.Message, 1)
+			batchCh <- []nats_consumer.Message{{Msg: &fakeJSMsg{}, AckCh: ackCh}}
+			processNATSMsg(ctx, batchCh, make(chan Msg), make(chan error))
+			close(done)
+		}},
+		{name: "nats metadata error", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+			batchCh := make(chan []nats_consumer.Message, 1)
+			batchCh <- []nats_consumer.Message{{Msg: &fakeJSMsg{data: validJSON, metaErr: errors.New("no metadata")}, AckCh: ackCh}}
+			processNATSMsg(ctx, batchCh, make(chan Msg), make(chan error))
+			close(done)
+		}},
+		{name: "nats invalid JSON", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+			batchCh := make(chan []nats_consumer.Message, 1)
+			batchCh <- []nats_consumer.Message{{Msg: &fakeJSMsg{data: []byte(`{`), meta: &jetstream.MsgMetadata{}}, AckCh: ackCh}}
+			processNATSMsg(ctx, batchCh, make(chan Msg), make(chan error))
+			close(done)
+		}},
+		{name: "nats valid message", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+			batchCh := make(chan []nats_consumer.Message, 1)
+			batchCh <- []nats_consumer.Message{{Msg: &fakeJSMsg{data: validJSON, meta: &jetstream.MsgMetadata{}}, AckCh: ackCh}}
+			processNATSMsg(ctx, batchCh, make(chan Msg), make(chan error))
+			close(done)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			// The result channels have no readers, so the process blocks until the context is canceled.
+			ackCh := make(chan error, 1)
+			done := make(chan struct{})
+			go tt.run(ctx, ackCh, done)
+			<-ackCh
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatal("process did not stop after context cancellation")
+			}
+		})
+	}
+}
+
+func TestKafkaMessageWithoutTimestampUsesCurrentTime(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	batchCh := make(chan []kafka_consumer.Message, 1)
+	msgCh := make(chan Msg, 1)
+	go processKafkaMsg(ctx, batchCh, msgCh, make(chan error, 1))
+
+	before := time.Now().UTC()
+	ackCh := make(chan error, 1)
+	batchCh <- []kafka_consumer.Message{{Msg: &sarama.ConsumerMessage{Topic: "t", Value: []byte(`{"action":"add"}`)}, AckCh: ackCh}}
+	if err := <-ackCh; err != nil {
+		t.Fatalf("ack error = %v, want nil", err)
+	}
+	if got := <-msgCh; got.GetTimestamp().Before(before) {
+		t.Fatalf("timestamp = %v, want >= %v", got.GetTimestamp(), before)
+	}
+}
+
+func TestWaitForMessageIgnoresNilMessages(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	msgCh := make(chan Msg, 2)
+	msgCh <- nil
+	msgCh <- &observedNATSMessage{Timestamp: time.Now().Add(time.Second), Body: map[string]any{"action": "add"}}
+
+	got, err := waitForMessage(ctx, msgCh, make(chan error), time.Now(), map[string]any{"action": "add"})
+	if err != nil || got == nil {
+		t.Fatalf("waitForMessage() = %v, %v, want the non-nil message", got, err)
+	}
+}
