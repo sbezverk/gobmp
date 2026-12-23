@@ -417,52 +417,53 @@ func TestStartConsumer(t *testing.T) {
 func TestProcessMsgStopsWhenResultsCannotBeDelivered(t *testing.T) {
 	validJSON := []byte(`{"action":"add"}`)
 	tests := []struct {
-		name string
-		run  func(ctx context.Context, ackCh chan error, done chan<- struct{})
+		name       string
+		wantAckErr bool
+		run        func(ctx context.Context, ackCh chan error, done chan<- struct{})
 	}{
-		{name: "kafka empty value", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+		{name: "kafka empty value", wantAckErr: true, run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
 			batchCh := make(chan []kafka_consumer.Message, 1)
 			batchCh <- []kafka_consumer.Message{{Msg: &sarama.ConsumerMessage{}, AckCh: ackCh}}
 			processKafkaMsg(ctx, batchCh, make(chan Msg), make(chan error))
 			close(done)
 		}},
-		{name: "kafka invalid JSON", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+		{name: "kafka invalid JSON", wantAckErr: true, run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
 			batchCh := make(chan []kafka_consumer.Message, 1)
 			batchCh <- []kafka_consumer.Message{{Msg: &sarama.ConsumerMessage{Value: []byte(`{`)}, AckCh: ackCh}}
 			processKafkaMsg(ctx, batchCh, make(chan Msg), make(chan error))
 			close(done)
 		}},
-		{name: "kafka valid message", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+		{name: "kafka valid message", wantAckErr: false, run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
 			batchCh := make(chan []kafka_consumer.Message, 1)
 			batchCh <- []kafka_consumer.Message{{Msg: &sarama.ConsumerMessage{Value: validJSON}, AckCh: ackCh}}
 			processKafkaMsg(ctx, batchCh, make(chan Msg), make(chan error))
 			close(done)
 		}},
-		{name: "nats nil message", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+		{name: "nats nil message", wantAckErr: true, run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
 			batchCh := make(chan []nats_consumer.Message, 1)
 			batchCh <- []nats_consumer.Message{{AckCh: ackCh}}
 			processNATSMsg(ctx, batchCh, make(chan Msg), make(chan error))
 			close(done)
 		}},
-		{name: "nats empty data", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+		{name: "nats empty data", wantAckErr: true, run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
 			batchCh := make(chan []nats_consumer.Message, 1)
 			batchCh <- []nats_consumer.Message{{Msg: &fakeJSMsg{}, AckCh: ackCh}}
 			processNATSMsg(ctx, batchCh, make(chan Msg), make(chan error))
 			close(done)
 		}},
-		{name: "nats metadata error", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+		{name: "nats metadata error", wantAckErr: true, run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
 			batchCh := make(chan []nats_consumer.Message, 1)
 			batchCh <- []nats_consumer.Message{{Msg: &fakeJSMsg{data: validJSON, metaErr: errors.New("no metadata")}, AckCh: ackCh}}
 			processNATSMsg(ctx, batchCh, make(chan Msg), make(chan error))
 			close(done)
 		}},
-		{name: "nats invalid JSON", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+		{name: "nats invalid JSON", wantAckErr: true, run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
 			batchCh := make(chan []nats_consumer.Message, 1)
 			batchCh <- []nats_consumer.Message{{Msg: &fakeJSMsg{data: []byte(`{`), meta: &jetstream.MsgMetadata{}}, AckCh: ackCh}}
 			processNATSMsg(ctx, batchCh, make(chan Msg), make(chan error))
 			close(done)
 		}},
-		{name: "nats valid message", run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
+		{name: "nats valid message", wantAckErr: false, run: func(ctx context.Context, ackCh chan error, done chan<- struct{}) {
 			batchCh := make(chan []nats_consumer.Message, 1)
 			batchCh <- []nats_consumer.Message{{Msg: &fakeJSMsg{data: validJSON, meta: &jetstream.MsgMetadata{}}, AckCh: ackCh}}
 			processNATSMsg(ctx, batchCh, make(chan Msg), make(chan error))
@@ -478,7 +479,9 @@ func TestProcessMsgStopsWhenResultsCannotBeDelivered(t *testing.T) {
 			ackCh := make(chan error, 1)
 			done := make(chan struct{})
 			go tt.run(ctx, ackCh, done)
-			_ = <-ackCh
+			if ackErr := <-ackCh; (ackErr != nil) != tt.wantAckErr {
+				t.Fatalf("ack error = %v, want error: %t", ackErr, tt.wantAckErr)
+			}
 			cancel()
 			select {
 			case <-done:
