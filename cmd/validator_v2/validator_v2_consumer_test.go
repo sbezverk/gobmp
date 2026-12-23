@@ -478,7 +478,7 @@ func TestProcessMsgStopsWhenResultsCannotBeDelivered(t *testing.T) {
 			ackCh := make(chan error, 1)
 			done := make(chan struct{})
 			go tt.run(ctx, ackCh, done)
-			<-ackCh
+			_ = <-ackCh
 			cancel()
 			select {
 			case <-done:
