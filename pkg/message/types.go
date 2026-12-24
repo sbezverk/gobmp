@@ -967,6 +967,7 @@ type Flowspec struct {
 	RouterHash     string              `json:"router_hash,omitempty"`
 	RouterIP       string              `json:"router_ip,omitempty"`
 	BaseAttributes *bgp.BaseAttributes `json:"base_attrs,omitempty"`
+	PeerHash       string              `json:"peer_hash,omitempty"`
 	PeerIP         string              `json:"peer_ip,omitempty"`
 	PeerType       uint8               `json:"peer_type"`
 	PeerASN        uint32              `json:"peer_asn,omitempty"`

@@ -8,6 +8,7 @@ Message updates and major project changes should be documented here.
 
 #### Added
 
+- FlowSpec messages now carry `peer_hash`, the same value route messages carry
 - `validator_v2` can consume messages from NATS JetStream as well as Kafka. Use `--nats-srv=<nats://host:port>` instead of `--kafka-srv`; exactly one of the two must be set. The tool reads the `goBMP` stream with a per-run durable consumer, and `observe.topic` is the NATS subject, for example `gobmp.parsed.unicast_prefix_v4`. The exported `NATSgoBMPStreamName` constant in `pkg/nats` names the stream
 - Integration test beds and CI jobs for FRR with Kafka without TLS and with NATS without TLS, next to the existing Kafka mTLS one. The FRR test beds now live under `cmd/validator_v2/testbed/frr/<kafka|nats>/<mtls|no_tls>`, and the integration jobs run in two waves of at most four jobs
 
