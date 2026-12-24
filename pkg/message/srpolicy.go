@@ -31,6 +31,7 @@ func (p *producer) srpolicy(nlri bgp.MPNLRI, op int, ph *bmp.PerPeerHeader, upda
 		PeerType:       uint8(ph.PeerType),
 		PeerHash:       ph.GetPeerHash(),
 		PeerASN:        ph.PeerAS,
+		LocalASN:       ph.Identity.LocalASN,
 		Timestamp:      ph.GetPeerTimestamp(),
 		Nexthop:        nlri.GetNextHop(),
 		BaseAttributes: update.BaseAttributes,

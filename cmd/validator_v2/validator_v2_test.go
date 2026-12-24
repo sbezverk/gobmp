@@ -256,16 +256,16 @@ func TestCheckSession(t *testing.T) {
 }
 
 func TestDecodeKafkaJSONUsesJSONNumber(t *testing.T) {
-	msg, err := decodeKafkaJSON([]byte(`{"prefix_len":24,"prefix":"198.51.100.0"}`))
+	msg, err := decodeJSON([]byte(`{"prefix_len":24,"prefix":"198.51.100.0"}`))
 	if err != nil {
-		t.Fatalf("decodeKafkaJSON returned error: %v", err)
+		t.Fatalf("decodeJSON returned error: %v", err)
 	}
 	if _, ok := msg["prefix_len"].(json.Number); !ok {
 		t.Fatalf("prefix_len type = %T, want json.Number", msg["prefix_len"])
 	}
 
-	if _, err := decodeKafkaJSON([]byte(`{`)); err == nil {
-		t.Fatal("decodeKafkaJSON succeeded for invalid JSON")
+	if _, err := decodeJSON([]byte(`{`)); err == nil {
+		t.Fatal("decodeJSON succeeded for invalid JSON")
 	}
 }
 
@@ -274,17 +274,17 @@ func TestWaitForMessageSkipsOldAndMismatchedMessages(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	msgCh := make(chan observedKafkaMessage, 3)
+	msgCh := make(chan Msg, 3)
 	errCh := make(chan error, 1)
-	msgCh <- observedKafkaMessage{
+	msgCh <- &observedKafkaMessage{
 		Timestamp: notBefore.Add(-time.Second),
 		Body:      map[string]any{"action": "add", "prefix": "old"},
 	}
-	msgCh <- observedKafkaMessage{
+	msgCh <- &observedKafkaMessage{
 		Timestamp: notBefore.Add(time.Millisecond),
 		Body:      map[string]any{"action": "del", "prefix": "198.51.100.0"},
 	}
-	msgCh <- observedKafkaMessage{
+	msgCh <- &observedKafkaMessage{
 		Timestamp: notBefore.Add(time.Millisecond),
 		Offset:    7,
 		Body:      map[string]any{"action": "add", "prefix": "198.51.100.0"},
@@ -297,8 +297,12 @@ func TestWaitForMessageSkipsOldAndMismatchedMessages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("waitForMessage returned error: %v", err)
 	}
-	if got.Offset != 7 {
-		t.Fatalf("Offset = %d, want 7", got.Offset)
+	kafkaMsg, ok := got.(*observedKafkaMessage)
+	if !ok {
+		t.Fatalf("message type = %T, want *observedKafkaMessage", got)
+	}
+	if kafkaMsg.Offset != 7 {
+		t.Fatalf("Offset = %d, want 7", kafkaMsg.Offset)
 	}
 }
 
@@ -306,7 +310,7 @@ func TestWaitForMessageReturnsConsumerError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	msgCh := make(chan observedKafkaMessage)
+	msgCh := make(chan Msg)
 	errCh := make(chan error, 1)
 	errCh <- errors.New("consumer stopped")
 
@@ -315,11 +319,24 @@ func TestWaitForMessageReturnsConsumerError(t *testing.T) {
 	}
 }
 
+func TestWaitForMessageReturnsErrorOnClosedChannel(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	msgCh := make(chan Msg)
+	close(msgCh)
+
+	_, err := waitForMessage(ctx, msgCh, make(chan error), time.Now(), map[string]any{"action": "add"})
+	if err == nil || !strings.Contains(err.Error(), "channel closed") {
+		t.Fatalf("waitForMessage error = %v, want channel closed", err)
+	}
+}
+
 func TestWaitForMessageTimesOut(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
 	defer cancel()
 
-	_, err := waitForMessage(ctx, make(chan observedKafkaMessage), make(chan error), time.Now(), map[string]any{"action": "add"})
+	_, err := waitForMessage(ctx, make(chan Msg), make(chan error), time.Now(), map[string]any{"action": "add"})
 	if err == nil || !strings.Contains(err.Error(), "timeout waiting for message") {
 		t.Fatalf("waitForMessage error = %v, want timeout", err)
 	}
@@ -575,9 +592,9 @@ func TestProcessDecodesKafkaBatch(t *testing.T) {
 	defer cancel()
 
 	batchCh := make(chan []kafka_consumer.Message, 1)
-	msgCh := make(chan observedKafkaMessage, 1)
+	msgCh := make(chan Msg, 1)
 	errCh := make(chan error, 1)
-	go process(ctx, batchCh, msgCh, errCh)
+	go processKafkaMsg(ctx, batchCh, msgCh, errCh)
 
 	ts := time.Now().UTC()
 	ackCh := make(chan error, 1)
@@ -596,14 +613,21 @@ func TestProcessDecodesKafkaBatch(t *testing.T) {
 		t.Fatalf("ack error = %v, want nil", err)
 	}
 	got := <-msgCh
-	if got.Topic != "gobmp.parsed.unicast_prefix_v4" {
-		t.Fatalf("Topic = %q, want gobmp.parsed.unicast_prefix_v4", got.Topic)
+	if got.GetTopic() != "gobmp.parsed.unicast_prefix_v4" {
+		t.Fatalf("Topic = %q, want gobmp.parsed.unicast_prefix_v4", got.GetTopic())
 	}
-	if got.Partition != 3 || got.Offset != 42 {
-		t.Fatalf("partition/offset = %d/%d, want 3/42", got.Partition, got.Offset)
+	kafkaMsg, ok := got.(*observedKafkaMessage)
+	if !ok {
+		t.Fatalf("message type = %T, want *observedKafkaMessage", got)
 	}
-	if _, ok := got.Body["prefix_len"].(json.Number); !ok {
-		t.Fatalf("prefix_len type = %T, want json.Number", got.Body["prefix_len"])
+	if kafkaMsg.Partition != 3 || kafkaMsg.Offset != 42 {
+		t.Fatalf("partition/offset = %d/%d, want 3/42", kafkaMsg.Partition, kafkaMsg.Offset)
+	}
+	if !got.GetTimestamp().Equal(ts) {
+		t.Fatalf("Timestamp = %v, want %v", got.GetTimestamp(), ts)
+	}
+	if _, ok := got.GetBody()["prefix_len"].(json.Number); !ok {
+		t.Fatalf("prefix_len type = %T, want json.Number", got.GetBody()["prefix_len"])
 	}
 }
 
@@ -622,9 +646,9 @@ func TestProcessReportsEmptyAndInvalidMessages(t *testing.T) {
 			defer cancel()
 
 			batchCh := make(chan []kafka_consumer.Message, 1)
-			msgCh := make(chan observedKafkaMessage, 1)
+			msgCh := make(chan Msg, 1)
 			errCh := make(chan error, 1)
-			go process(ctx, batchCh, msgCh, errCh)
+			go processKafkaMsg(ctx, batchCh, msgCh, errCh)
 
 			ackCh := make(chan error, 1)
 			batchCh <- []kafka_consumer.Message{{
@@ -649,13 +673,60 @@ func TestProcessReportsClosedBatchChannel(t *testing.T) {
 	defer cancel()
 
 	batchCh := make(chan []kafka_consumer.Message)
-	msgCh := make(chan observedKafkaMessage, 1)
+	msgCh := make(chan Msg, 1)
 	errCh := make(chan error, 1)
-	go process(ctx, batchCh, msgCh, errCh)
+	go processKafkaMsg(ctx, batchCh, msgCh, errCh)
 	close(batchCh)
 
 	err := <-errCh
 	if err == nil || !strings.Contains(err.Error(), "batch channel closed") {
 		t.Fatalf("errCh = %v, want batch channel closed", err)
+	}
+}
+
+func TestValidateInputParams(t *testing.T) {
+	origTestFile, origAPISrv, origKafkaSrv, origDelay := testFile, apiSrv, kafkaSrv, cleanupDelaySec
+	t.Cleanup(func() {
+		testFile, apiSrv, kafkaSrv, cleanupDelaySec = origTestFile, origAPISrv, origKafkaSrv, origDelay
+	})
+
+	tests := []struct {
+		name        string
+		testFile    string
+		apiSrv      string
+		kafkaSrv    string
+		delay       int
+		wantErr     string
+		wantTrimmed bool
+	}{
+		{name: "valid parameters", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: 60},
+		{name: "values are trimmed", testFile: "  case.json ", apiSrv: " http://127.0.0.1:8080 ", kafkaSrv: " localhost:9092 ", delay: 60, wantTrimmed: true},
+		{name: "minimum cleanup delay", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: 0},
+		{name: "maximum cleanup delay", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: 120},
+		{name: "missing test file", testFile: "", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: 60, wantErr: "missing required test file name"},
+		{name: "blank test file", testFile: "   ", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: 60, wantErr: "missing required test file name"},
+		{name: "missing API server", testFile: "case.json", apiSrv: "", kafkaSrv: "localhost:9092", delay: 60, wantErr: "missing required API server address"},
+		{name: "invalid API server", testFile: "case.json", apiSrv: "://missing-scheme", kafkaSrv: "localhost:9092", delay: 60, wantErr: "invalid API server address"},
+		{name: "missing Kafka server", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "", delay: 60, wantErr: "missing required messaging server address"},
+		{name: "blank Kafka server", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "  ", delay: 60, wantErr: "missing required messaging server address"},
+		{name: "negative cleanup delay", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: -1, wantErr: "cleanup delay"},
+		{name: "cleanup delay too large", testFile: "case.json", apiSrv: "http://127.0.0.1:8080", kafkaSrv: "localhost:9092", delay: 121, wantErr: "cleanup delay"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testFile, apiSrv, kafkaSrv, cleanupDelaySec = tt.testFile, tt.apiSrv, tt.kafkaSrv, tt.delay
+
+			err := validateInputParams()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("validateInputParams() error = %v, want nil", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("validateInputParams() error = %v, want it to contain %q", err, tt.wantErr)
+			}
+			if tt.wantTrimmed && (testFile != "case.json" || apiSrv != "http://127.0.0.1:8080" || kafkaSrv != "localhost:9092") {
+				t.Errorf("parameters were not trimmed: testFile=%q apiSrv=%q kafkaSrv=%q", testFile, apiSrv, kafkaSrv)
+			}
+		})
 	}
 }

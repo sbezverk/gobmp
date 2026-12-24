@@ -53,6 +53,7 @@ func (p *producer) lsSSRPolicyCandidatePathForSAFI(nlri *srpolicycp.SrPolicyCand
 		PeerType:   uint8(ph.PeerType),
 		PeerHash:   ph.GetPeerHash(),
 		PeerASN:    ph.PeerAS,
+		LocalASN:   ph.Identity.LocalASN,
 		Timestamp:  ph.GetPeerTimestamp(),
 		DomainID:   int64(binary.BigEndian.Uint64(nlri.Identifier)),
 	}

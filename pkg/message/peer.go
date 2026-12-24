@@ -57,12 +57,7 @@ func (p *producer) producePeerMessage(op int, msg bmp.Message, peerID bmp.PeerId
 		m.LocalBGPID = net.IP(peerUpMsg.SentOpen.BGPID).To4().String()
 		m.IsIPv4 = !msg.PeerHeader.IsRemotePeerIPv6()
 		m.LocalIP = peerUpMsg.GetLocalAddressString()
-
-		m.LocalASN = uint32(peerUpMsg.SentOpen.MyAS)
-		if lasn, ok := peerUpMsg.SentOpen.Is4BytesASCapable(); ok {
-			// Local BGP speaker is 4 bytes AS capable
-			m.LocalASN = lasn
-		}
+		m.LocalASN = peerUpMsg.SentOpen.LocalASN()
 
 		addPath := p.setPeerProperties(msg.PeerHeader, peerUpMsg)
 		p.speakerReadyOnce.Do(func() {
