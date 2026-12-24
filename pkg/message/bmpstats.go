@@ -44,6 +44,7 @@ func (p *producer) produceStatsMessage(msg bmp.Message) {
 
 	m := Stats{
 		RemoteASN:  msg.PeerHeader.PeerAS,
+		LocalASN:   msg.PeerHeader.Identity.LocalASN,
 		PeerRD:     msg.PeerHeader.GetPeerDistinguisherString(),
 		Timestamp:  msg.PeerHeader.GetPeerTimestamp(),
 		RouterHash: msg.PeerHeader.Identity.RouterHash,

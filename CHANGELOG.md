@@ -4,6 +4,17 @@ Message updates and major project changes should be documented here.
 
 ## [Unreleased]
 
+### 2026-12-24
+
+#### Added
+
+- `validator_v2` can consume messages from NATS JetStream as well as Kafka. Use `--nats-srv=<nats://host:port>` instead of `--kafka-srv`; exactly one of the two must be set. The tool reads the `goBMP` stream with a per-run durable consumer, and `observe.topic` is the NATS subject, for example `gobmp.parsed.unicast_prefix_v4`. The exported `NATSgoBMPStreamName` constant in `pkg/nats` names the stream
+- Integration test beds and CI jobs for FRR with Kafka without TLS and with NATS without TLS, next to the existing Kafka mTLS one. The FRR test beds now live under `cmd/validator_v2/testbed/frr/<kafka|nats>/<mtls|no_tls>`, and the integration jobs run in two waves of at most four jobs
+
+#### Changed
+
+- `validator_v2` TLS flags are no longer Kafka specific, as they apply to whichever messaging server is used. `--kafka-tls`, `--kafka-ca`, `--kafka-client-cert` and `--kafka-client-key` are now `--enable-tls`, `--server-ca`, `--client-cert` and `--client-key`. The `gobmp` flags and configuration keys are unchanged. TLS for the NATS consumer requires a `tls://` server URL; `gobmp` does not yet publish to NATS over TLS
+
 ### 2026-12-11
 
 #### Added
