@@ -12,6 +12,12 @@ import (
 	"github.com/sbezverk/gobmp/pkg/pub"
 )
 
+// Define the NATS stream name for goBMP. It can be used when creating or referencing the stream in NATS,
+// by producers as well as consumers.
+const (
+	NATSgoBMPStreamName = "goBMP"
+)
+
 // Define constants for each topic name
 const (
 	peerTopic              = "gobmp.parsed.peer"
@@ -323,7 +329,7 @@ func mergeSubjects(existing, required []string) ([]string, bool) {
 func (p *publisher) createStreams() error {
 	// Define the stream configuration
 	streamConfig := &nats.StreamConfig{
-		Name:      "goBMP",
+		Name:      NATSgoBMPStreamName,
 		Subjects:  []string{parsedWildcardSubject, rawMessageTopic},
 		Storage:   nats.FileStorage,
 		Retention: nats.InterestPolicy,

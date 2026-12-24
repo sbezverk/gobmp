@@ -87,7 +87,7 @@ services:
       - kafka-certs:/target
 
   gobmp:
-    image: localhost/gobmp:cicd
+    image: ${GOBMP_IMAGE:-localhost/gobmp:cicd}
     hostname: gobmp
     container_name: gobmp
     command:
@@ -126,8 +126,8 @@ services:
       frr-1-gi1-bgpinjector-gi0:
         ipv4_address: 10.2.1.3
     volumes:
-      - ./configs/frr-1.conf:/etc/frr/frr.conf:ro
-      - ./configs/frr-daemons:/etc/frr/daemons:ro
+      - ../../configs/frr-1.conf:/etc/frr/frr.conf:ro
+      - ../../configs/frr-daemons:/etc/frr/daemons:ro
       - ./certs/ca.crt:/etc/kafka/certs/ca.crt:ro
       - ./certs/client.crt:/etc/kafka/certs/client.crt:ro
       - ./certs/client.key:/etc/kafka/certs/client.key:ro
