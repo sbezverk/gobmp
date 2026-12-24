@@ -99,7 +99,7 @@ func (istlv *InformationSubTLV) UnmarshalJSON(b []byte) error {
 				sstlvs = append(sstlvs, s)
 			}
 		default:
-			return fmt.Errorf("unknown SRv6 L3 Service Sub Sub TLV type %d", t)
+			return fmt.Errorf("unknown SRv6 Service Sub Sub TLV type %d", t)
 		}
 		istlv.SubSubTLVs[uint8(t)] = sstlvs
 	}
@@ -175,7 +175,7 @@ func (l3s *L3Service) UnmarshalJSON(b []byte) error {
 				stlvs = append(stlvs, s)
 			}
 		default:
-			return fmt.Errorf("unknown SRv6 L3 Service Sub TLV type %d", t)
+			return fmt.Errorf("unknown SRv6 Service Sub TLV type %d", t)
 		}
 		l3s.SubTLVs[uint8(t)] = stlvs
 	}
@@ -192,7 +192,7 @@ func UnmarshalSRv6L3Service(b []byte) (*L3Service, error) {
 		SubTLVs: make(map[uint8][]SvcSubTLV),
 	}
 	if len(b) == 0 {
-		return nil, fmt.Errorf("srv6 L3 Service TLV too short: need 1 byte, have %d", len(b))
+		return nil, fmt.Errorf("srv6 Service TLV too short: need 1 byte, have %d", len(b))
 	}
 	// Skipping reserved byte
 	stlv, err := UnmarshalSRv6L3ServiceSubTLV(b[1:])
@@ -210,14 +210,14 @@ func UnmarshalSRv6L3ServiceSubTLV(b []byte) (map[uint8][]SvcSubTLV, error) {
 	var err error
 	for p := 0; p < len(b); {
 		if p+3 > len(b) {
-			return nil, fmt.Errorf("srv6 L3 Service sub-TLV truncated at offset %d: need 3 bytes for header, have %d", p, len(b)-p)
+			return nil, fmt.Errorf("srv6 Service sub-TLV truncated at offset %d: need 3 bytes for header, have %d", p, len(b)-p)
 		}
 		t := b[p]
 		p++
 		l := binary.BigEndian.Uint16(b[p : p+2])
 		p += 2
 		if p+int(l) > len(b) {
-			return nil, fmt.Errorf("srv6 L3 Service sub-TLV value truncated at offset %d: need %d bytes, have %d", p, l, len(b)-p)
+			return nil, fmt.Errorf("srv6 Service sub-TLV value truncated at offset %d: need %d bytes, have %d", p, l, len(b)-p)
 		}
 		var s SvcSubTLV
 		switch t {
@@ -248,14 +248,14 @@ func UnmarshalSRv6L3ServiceSubSubTLV(b []byte) (map[uint8][]SvcSubSubTLV, error)
 	m := make(map[uint8][]SvcSubSubTLV)
 	for p := 1; p < len(b); {
 		if p+3 > len(b) {
-			return nil, fmt.Errorf("srv6 L3 Service sub-sub-TLV truncated at offset %d: need 3 bytes for header, have %d", p, len(b)-p)
+			return nil, fmt.Errorf("srv6 Service sub-sub-TLV truncated at offset %d: need 3 bytes for header, have %d", p, len(b)-p)
 		}
 		t := b[p]
 		p++
 		l := binary.BigEndian.Uint16(b[p : p+2])
 		p += 2
 		if p+int(l) > len(b) {
-			return nil, fmt.Errorf("srv6 L3 Service sub-sub-TLV value truncated at offset %d: need %d bytes, have %d", p, l, len(b)-p)
+			return nil, fmt.Errorf("srv6 Service sub-sub-TLV value truncated at offset %d: need %d bytes, have %d", p, l, len(b)-p)
 		}
 		var s SvcSubSubTLV
 		switch t {
@@ -264,7 +264,7 @@ func UnmarshalSRv6L3ServiceSubSubTLV(b []byte) (map[uint8][]SvcSubSubTLV, error)
 			if err != nil {
 				// RFC 9252 §7: a length which fits the enclosing Sub-TLV does not
 				// make a Sub-Sub-TLV malformed, so only this entry is dropped.
-				glog.Errorf("ignoring srv6 L3 Service sub-sub-TLV at offset %d: %v", p-3, err)
+				glog.Errorf("ignoring srv6 Service sub-sub-TLV at offset %d: %v", p-3, err)
 				p += int(l)
 				continue
 			}

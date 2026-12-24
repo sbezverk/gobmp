@@ -656,12 +656,66 @@ topics in this table are shown for `--split-af=true` (the default):
 | `gobmp.parsed.mup_v4` | MUP v4 routes |
 | `gobmp.parsed.mup_v6` | MUP v6 routes |
 | `gobmp.parsed.mup` | Combined MUP v4/v6 routes (when `--split-af=false`) |
+| `gobmp.parsed.route_mirror_error` | Diagnostics for BMP Route Mirroring messages with the Errored PDU code (RFC 7854 §4.7) |
+| `gobmp.parsed.attribute_error` | Diagnostics for UPDATEs whose BGP Prefix-SID attribute cannot be decoded |
 | `gobmp.raw` | RAW OpenBMP binary messages (when `--bmp-raw=true`) |
 
 Opaque SAFI 72 records carry the eight wire bytes of the Route Distinguisher
 as lowercase hex in `route_distinguisher_raw`. Compare that field byte for
 byte. The display value `route_distinguisher` can be identical for distinct
 RD encodings such as types 0 and 2 ([RFC 4364 §4.2](https://www.rfc-editor.org/rfc/rfc4364.html#section-4.2)).
+
+A Route Mirroring message with Information code 0 "Errored PDU" produces one
+message on `gobmp.parsed.route_mirror_error` and nothing on any route topic.
+NATS consumers subscribed to `gobmp.parsed.*` also receive the
+`gobmp.parsed.route_mirror_error` subject and should filter by subject if they
+do not want it. On Kafka, a failure to create this topic is logged and does not
+stop startup. With `--kafka-skip-topic-creation=true`, gobmp checks once at
+startup that this topic and `gobmp.parsed.attribute_error` exist, and no other
+topic. If the topic is missing or cannot be created, the diagnostics are
+dropped, with one warning, until gobmp restarts and the topic is available.
+Consumers must not change route state from it. Code 0 without a BGP Message TLV
+is logged and produces no diagnostic. The diagnostic carries `info_code` (0),
+`bgp_message` (the BGP Message TLV as received, base64) and, when gobmp can
+decode the UPDATE, `update`. `bgp_message` is authoritative: `update` is best
+effort and can be wrong for a malformed UPDATE (for example after the 2-byte AS
+retry on a bad AS_PATH), and its keys are the Go field names of `bgp.Update`.
+The peer and `timestamp` keys are copied from the per-peer header. The
+timestamp is a hint, not a join key: it can be zero and Route Monitoring need
+not carry the same value. Route Mirroring messages for Loc-RIB peers are
+ignored (RFC 9069 §5.5). A diagnostic received before the router's first Peer
+Up carries `router_ip` and `router_hash` from the BMP connection's source
+address.
+
+An UPDATE whose first BGP Prefix-SID attribute (type 40) cannot be decoded
+produces one message on `gobmp.parsed.attribute_error`, from Route Monitoring
+and from Route Mirroring which is not errored: a malformed SRv6 L3 or L2 Service
+TLV ([RFC 9252 §7](https://www.rfc-editor.org/rfc/rfc9252.html#section-7)), a
+TLV running past the end of the attribute, or a Label-Index or Originator SRGB
+TLV of an invalid length: a Label-Index other than 7 octets, or an Originator
+SRGB other than 2 plus a non-zero multiple of 6 octets
+([RFC 8669 §3](https://www.rfc-editor.org/rfc/rfc8669.html#section-3)).
+For a repeated Label-Index or Originator SRGB TLV only the first is used, even
+if its length is invalid ([RFC 8669 §6](https://www.rfc-editor.org/rfc/rfc8669.html#section-6)).
+The routes of the UPDATE keep their operation, announcements as `add` and
+withdrawals as `del`, as the router conveyed them in BMP; treat-as-withdraw is
+the action of the router that received the UPDATE. An attribute which cannot be
+parsed or holds a malformed SRv6 Service TLV is left out of `prefix_sid` and
+`base_attrs.prefix_sid`. Any Prefix-SID error leaves `base_attrs.bgp_prefix_sid`
+out of every route, so the malformed value is not published. On labeled unicast
+routes, any Prefix-SID error, including an invalid Label-Index or Originator
+SRGB length, discards the whole attribute (RFC 8669 §6). The exception is MUP ISD and
+DSD announcements whose Prefix-SID is dropped, malformed or empty: they are
+still not published, as before. Consumers must not change
+route state from this topic. A Prefix-SID embedded in an ATTR_SET is not
+reported. The message carries `attribute_type` (40), `attribute` (the value as
+received, base64), `error`, and the peer and `timestamp` keys of the
+`gobmp.parsed.route_mirror_error` message. NATS consumers subscribed to
+`gobmp.parsed.*` also receive the `gobmp.parsed.attribute_error` subject and
+should filter by subject if they do not want it. Like `route_mirror_error`, the
+topic is optional on Kafka: a failure to create it is logged and does not stop
+startup, and with `--kafka-skip-topic-creation=true` a missing topic drops its
+diagnostics, with one warning, until gobmp restarts.
 
 When `--split-af=false`, MUP IPv4 and IPv6 messages are published to
 `gobmp.parsed.mup` instead of the split `gobmp.parsed.mup_v4` and

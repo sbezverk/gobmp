@@ -120,6 +120,10 @@ type BaseAttributes struct {
 	bgplsParsed *bgpls.NLRI `json:"-"`
 	// bgplsErr memoizes a BGP-LS Attribute decode failure so it is logged once.
 	bgplsErr error
+
+	// prefixSIDErr is the error from decoding the first Prefix-SID attribute.
+	// It is a diagnostic only and is neither published nor compared.
+	prefixSIDErr error
 }
 
 // UnknownPathAttribute is the raw form of a BGP path attribute that
@@ -130,6 +134,16 @@ type UnknownPathAttribute struct {
 	Type  uint8  `json:"type"`
 	Flags uint8  `json:"flags"`
 	Value []byte `json:"value,omitempty"`
+}
+
+// PrefixSIDError returns the error from decoding the first BGP Prefix-SID
+// attribute (RFC 8669), or nil if there was none. An attribute embedded in an
+// ATTR_SET is not reported. It is safe to call on a nil receiver.
+func (ba *BaseAttributes) PrefixSIDError() error {
+	if ba == nil {
+		return nil
+	}
+	return ba.prefixSIDErr
 }
 
 func (ba *BaseAttributes) Equal(oba *BaseAttributes) (bool, []string) {
@@ -338,6 +352,7 @@ func unmarshalBaseAttrsFromSlice(attrs []PathAttribute, as4hint *bool) (*BaseAtt
 	dPathSeen := false
 	peDistSeen := false
 	attrSetSeen := false
+	prefixSIDSeen := false
 	for _, attr := range attrs {
 		b := attr.Attribute
 		switch attr.AttributeType {
@@ -488,6 +503,11 @@ func unmarshalBaseAttrsFromSlice(attrs []PathAttribute, as4hint *bool) (*BaseAtt
 				baseAttr.NHC = nhc
 			}
 		case 40:
+			// RFC 7606 §3(g): all but the first Prefix-SID attribute are discarded.
+			if prefixSIDSeen {
+				continue
+			}
+			prefixSIDSeen = true
 			// RFC 8669: BGP Prefix-SID
 			var err error
 			// Will be removed in the future in favor of PrefixSID
@@ -498,7 +518,11 @@ func unmarshalBaseAttrsFromSlice(attrs []PathAttribute, as4hint *bool) (*BaseAtt
 			}
 			baseAttr.PrefixSID, err = prefixsid.UnmarshalBGPAttrPrefixSID(b)
 			if err != nil {
-				baseAttr.PrefixSID = nil
+				baseAttr.prefixSIDErr = err
+				// The legacy decoder keeps TLVs the error is about (an SRv6
+				// Service TLV as an unknown value, an overlong Label-Index), so
+				// it is not published; the diagnostic topic reports the error.
+				baseAttr.BGPPrefixSID = nil
 				glog.Errorf("failed to unmarshal Prefix-SID attribute with error: %+v", err)
 			}
 		case 128:
