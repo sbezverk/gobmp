@@ -75,6 +75,8 @@ type APIErrorResponse struct {
 	Error string `json:"error"`
 }
 
+var _ Msg = &observedKafkaMessage{}
+
 type observedKafkaMessage struct {
 	Timestamp time.Time
 	Topic     string
@@ -82,4 +84,45 @@ type observedKafkaMessage struct {
 	Offset    int64
 	Body      map[string]any
 	Raw       []byte
+}
+
+func (m *observedKafkaMessage) GetBody() map[string]any {
+	return m.Body
+}
+
+func (m *observedKafkaMessage) GetTimestamp() time.Time {
+	return m.Timestamp
+}
+
+func (m *observedKafkaMessage) GetTopic() string {
+	return m.Topic
+}
+
+func (m *observedKafkaMessage) GetRaw() []byte {
+	return m.Raw
+}
+
+var _ Msg = &observedNATSMessage{}
+
+type observedNATSMessage struct {
+	Timestamp time.Time
+	Topic     string
+	Body      map[string]any
+	Raw       []byte
+}
+
+func (m *observedNATSMessage) GetBody() map[string]any {
+	return m.Body
+}
+
+func (m *observedNATSMessage) GetTimestamp() time.Time {
+	return m.Timestamp
+}
+
+func (m *observedNATSMessage) GetTopic() string {
+	return m.Topic
+}
+
+func (m *observedNATSMessage) GetRaw() []byte {
+	return m.Raw
 }

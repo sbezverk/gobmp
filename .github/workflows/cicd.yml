@@ -104,9 +104,9 @@ jobs:
         run: make build
 
   # ==============================================================================
-  # Integration Tests (Docker-based)
+  # Integration Tests frr, kafka mtls
   # ==============================================================================
-  integration_tests:
+  integration_tests_frr_validator_v2_kafka_mtls:
     needs: [tests]
     strategy:
         matrix:
@@ -140,9 +140,9 @@ jobs:
       - name: check for gobmp container
         run: docker images
       - name: Check FRR testbed startup guards
-        run: bash ./build/start_frr_testbed_test.sh
+        run: bash ./cmd/validator_v2/testbed/frr/kafka/mtls/scripts/start_testbed_test.sh
       - name: starts unicast v4 integration test on a single node kafka
-        run: bash ./build/start_frr_testbed.sh
+        run: bash ./cmd/validator_v2/testbed/frr/kafka/mtls/scripts/start_testbed.sh
       - name: check connection to kafka and bmp session with a router
         id: session_5
         run: ./build/monitor_container.sh gobmp frr-1
@@ -156,10 +156,10 @@ jobs:
           ./bin/validator_v2 \
             --api-srv=http://127.0.0.1:8080 \
             --kafka-srv=kafka:9094 \
-            --kafka-tls \
-            --kafka-ca=./cmd/validator_v2/testbed/frr/certs/ca.crt \
-            --kafka-client-cert=./cmd/validator_v2/testbed/frr/certs/client.crt \
-            --kafka-client-key=./cmd/validator_v2/testbed/frr/certs/client.key \
+            --enable-tls \
+            --server-ca=./cmd/validator_v2/testbed/frr/kafka/mtls/certs/ca.crt \
+            --client-cert=./cmd/validator_v2/testbed/frr/kafka/mtls/certs/client.crt \
+            --client-key=./cmd/validator_v2/testbed/frr/kafka/mtls/certs/client.key \
             --test-file=./cmd/validator_v2/testcases/ipv4_ipv6_vpnv4_vpnv6_route_role/ipv4_unicast_announce_frr.json \
             --v=3
         continue-on-error: true
@@ -188,7 +188,177 @@ jobs:
           path: /tmp/logs/single-kafka-frr/
       - name: cleanup unicast v4 integration test on a single node kafka
         if: always()
-        run: docker compose -f ./cmd/validator_v2/testbed/frr/test_bed_single_kafka_frr.yaml down
+        run: docker compose -f ./cmd/validator_v2/testbed/frr/kafka/mtls/test_bed_frr_kafka_mtls.yaml down
+
+  # ==============================================================================
+  # Integration Tests frr, kafka no tls
+  # ==============================================================================
+  integration_tests_frr_validator_v2_kafka_notls:
+    needs: [tests]
+    strategy:
+        matrix:
+          os: [ubuntu-latest]
+          go-version: [1.26.x]
+    runs-on: ${{ matrix.os }}
+    env:
+      BGPINJECTOR_IMAGE: ghcr.io/sbezverk/bgpinjector:0.4.1
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7
+      - name: Setup Environment
+        run: |
+          echo "GOPATH=$(go env GOPATH)" >> $GITHUB_ENV
+          echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache-dependency-path: "**/go.sum"
+      - name: Build gobmp container
+        run: make container REGISTRY_NAME=localhost IMAGE_VERSION=cicd
+      - name: Build validator binary
+        run: make validator validator-v2
+      - name: check for gobmp container
+        run: docker images
+      - name: pulling FRR container
+        run: docker pull sbezverk/frr_v8.4.1:cicd
+      - name: pulling bgpinjector container
+        run: docker pull "$BGPINJECTOR_IMAGE"
+      - name: check for gobmp container
+        run: docker images
+      - name: Check FRR testbed startup guards
+        run: bash ./cmd/validator_v2/testbed/frr/kafka/no_tls/scripts/start_testbed_test.sh
+      - name: starts unicast v4 integration test on a single node kafka
+        run: bash ./cmd/validator_v2/testbed/frr/kafka/no_tls/scripts/start_testbed.sh
+      - name: check connection to kafka and bmp session with a router
+        id: session_5
+        run: ./build/monitor_container.sh gobmp frr-1
+        continue-on-error: true
+      - name: Add kafka host to /etc/hosts
+        run: |
+            sudo echo "127.0.0.1 kafka" | sudo tee -a /etc/hosts
+      - name: run validator v2 for ipv4 unicast announce (FRR no TLS)
+        id: validation_5
+        run: |
+          ./bin/validator_v2 \
+            --api-srv=http://127.0.0.1:8080 \
+            --kafka-srv=kafka:9092 \
+            --test-file=./cmd/validator_v2/testcases/ipv4_ipv6_vpnv4_vpnv6_route_role/ipv4_unicast_announce_frr.json \
+            --v=3
+        continue-on-error: true
+      - name: Check on failures
+        if: steps.session_5.outcome != 'success' || steps.validation_5.outcome != 'success'
+        run: |
+          docker ps -a
+          docker logs gobmp
+          docker logs frr-1
+          docker logs bgpinjector
+          exit 1
+      - name: Collect container logs (single kafka no TLS frr)
+        if: always()
+        run: |
+          mkdir -p /tmp/logs/single-kafka-frr-no-tls
+          docker logs gobmp > /tmp/logs/single-kafka-frr-no-tls/gobmp.log 2>&1 || true
+          docker logs frr-1 > /tmp/logs/single-kafka-frr-no-tls/frr-1.log 2>&1 || true
+          docker logs bgpinjector > /tmp/logs/single-kafka-frr-no-tls/bgpinjector.log 2>&1 || true
+          docker logs kafka > /tmp/logs/single-kafka-frr-no-tls/kafka.log 2>&1 || true
+          curl -s http://127.0.0.1:8080/v1/session > /tmp/logs/single-kafka-frr-no-tls/bgpinjector-session.json 2>&1 || true
+      - name: Upload single-kafka-frr-no-tls logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-single-kafka-frr-no-tls
+          path: /tmp/logs/single-kafka-frr-no-tls/
+      - name: cleanup unicast v4 integration test on a single node kafka
+        if: always()
+        run: docker compose -f ./cmd/validator_v2/testbed/frr/kafka/no_tls/test_bed_frr_kafka_no_tls.yaml down
+
+  # ==============================================================================
+  # Integration Tests frr, nats no tls
+  # ==============================================================================
+  integration_tests_frr_validator_v2_nats_notls:
+    needs: [tests]
+    strategy:
+        matrix:
+          os: [ubuntu-latest]
+          go-version: [1.26.x]
+    runs-on: ${{ matrix.os }}
+    env:
+      BGPINJECTOR_IMAGE: ghcr.io/sbezverk/bgpinjector:0.4.1
+      COMPOSE_FILE: ./cmd/validator_v2/testbed/frr/nats/no_tls/test_bed_frr_nats_no_tls.yaml
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7
+      - name: Setup Environment
+        run: |
+          echo "GOPATH=$(go env GOPATH)" >> $GITHUB_ENV
+          echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache-dependency-path: "**/go.sum"
+      - name: Build gobmp container
+        run: make container REGISTRY_NAME=localhost IMAGE_VERSION=cicd
+      - name: Build validator binary
+        run: make validator validator-v2
+      - name: check for gobmp container
+        run: docker images
+      - name: pulling FRR container
+        run: docker pull sbezverk/frr_v8.4.1:cicd
+      - name: pulling bgpinjector container
+        run: docker pull "$BGPINJECTOR_IMAGE"
+      - name: check for gobmp container
+        run: docker images
+      - name: Check FRR testbed startup guards
+        run: bash ./cmd/validator_v2/testbed/frr/nats/no_tls/scripts/start_testbed_test.sh
+      - name: starts unicast v4 integration test on a single node nats no TLS frr
+        run: bash ./cmd/validator_v2/testbed/frr/nats/no_tls/scripts/start_testbed.sh
+        env:
+          COMPOSE_FILE: ${{ env.COMPOSE_FILE }}
+      - name: check connection to nats and bmp session with a router
+        id: session_5
+        run: ./build/monitor_container.sh gobmp frr-1 10.1.1.3 NATS
+        continue-on-error: true
+      - name: run validator v2 for ipv4 unicast announce (FRR no TLS)
+        id: validation_5
+        run: |
+          ./bin/validator_v2 \
+            --api-srv=http://127.0.0.1:8080 \
+            --nats-srv=nats://127.0.0.1:4222 \
+            --test-file=./cmd/validator_v2/testcases/ipv4_ipv6_vpnv4_vpnv6_route_role/ipv4_unicast_announce_frr.json \
+            --v=3
+        continue-on-error: true
+      - name: Check on failures
+        if: steps.session_5.outcome != 'success' || steps.validation_5.outcome != 'success'
+        run: |
+          docker ps -a
+          docker logs gobmp
+          docker logs frr-1
+          docker logs bgpinjector
+          docker logs nats
+          exit 1
+      - name: Collect container logs (single nats no TLS frr)
+        if: always()
+        run: |
+          mkdir -p /tmp/logs/single-nats-frr
+          docker logs gobmp > /tmp/logs/single-nats-frr/gobmp.log 2>&1 || true
+          docker logs frr-1 > /tmp/logs/single-nats-frr/frr-1.log 2>&1 || true
+          docker logs bgpinjector > /tmp/logs/single-nats-frr/bgpinjector.log 2>&1 || true
+          docker logs nats > /tmp/logs/single-nats-frr/nats.log 2>&1 || true
+          curl -s http://127.0.0.1:8080/v1/session > /tmp/logs/single-nats-frr/bgpinjector-session.json 2>&1 || true
+          docker compose -f "$COMPOSE_FILE" logs > /tmp/logs/single-nats-frr/compose.log 2>&1 || true
+      - name: Upload single-nats-frr logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-single-nats-frr
+          path: /tmp/logs/single-nats-frr/
+      - name: cleanup unicast v4 integration test on a single node nats no TLS frr
+        if: always()
+        run: docker compose -f "$COMPOSE_FILE" down
+        env:
+          COMPOSE_FILE: ${{ env.COMPOSE_FILE }}
 
   # ==============================================================================
   # Validator v2 Integration Tests (bgpinjector-driven)
@@ -269,7 +439,10 @@ jobs:
   # Validator v2 Integration Tests (bgpinjector-driven cEOS)
   # ==============================================================================
   integration_tests_validator_v2_ceos:
-    needs: [tests]
+    # Runs after the first wave of integration jobs to cap their concurrency at 4.
+    # !cancelled() keeps it running when a first wave job fails; tests must still pass.
+    needs: [tests, integration_tests_frr_validator_v2_kafka_mtls, integration_tests_frr_validator_v2_kafka_notls, integration_tests_frr_validator_v2_nats_notls, integration_tests_validator_v2]
+    if: ${{ !cancelled() && needs.tests.result == 'success' }}
     strategy:
         matrix:
           os: [ubuntu-latest]
@@ -380,7 +553,10 @@ jobs:
   # Validator v2 Integration Tests (bgpinjector-driven bgpls)
   # ==============================================================================
   integration_tests_validator_v2_bgpls:
-    needs: [tests]
+    # Runs after the first wave of integration jobs to cap their concurrency at 4.
+    # !cancelled() keeps it running when a first wave job fails; tests must still pass.
+    needs: [tests, integration_tests_frr_validator_v2_kafka_mtls, integration_tests_frr_validator_v2_kafka_notls, integration_tests_frr_validator_v2_nats_notls, integration_tests_validator_v2]
+    if: ${{ !cancelled() && needs.tests.result == 'success' }}
     strategy:
         matrix:
           os: [ubuntu-latest]
@@ -459,7 +635,10 @@ jobs:
   # Validator v2 BGP-MUP Integration Tests (GoBGP-driven, AFI/SAFI 1/85 and 2/85)
   # ==============================================================================
   integration_tests_validator_v2_mup:
-    needs: [tests]
+    # Runs after the first wave of integration jobs to cap their concurrency at 4.
+    # !cancelled() keeps it running when a first wave job fails; tests must still pass.
+    needs: [tests, integration_tests_frr_validator_v2_kafka_mtls, integration_tests_frr_validator_v2_kafka_notls, integration_tests_frr_validator_v2_nats_notls, integration_tests_validator_v2]
+    if: ${{ !cancelled() && needs.tests.result == 'success' }}
     strategy:
         matrix:
           os: [ubuntu-latest]
@@ -558,7 +737,7 @@ jobs:
   publish_gobmp:
     name: Publish gobmp to GHCR
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    needs: [integration_tests, integration_tests_validator_v2, integration_tests_validator_v2_ceos, integration_tests_validator_v2_mup, integration_tests_validator_v2_bgpls]
+    needs: [integration_tests_frr_validator_v2_kafka_mtls, integration_tests_frr_validator_v2_kafka_notls, integration_tests_frr_validator_v2_nats_notls, integration_tests_validator_v2, integration_tests_validator_v2_ceos, integration_tests_validator_v2_mup, integration_tests_validator_v2_bgpls]
     runs-on: ubuntu-latest
     permissions:
       contents: read
