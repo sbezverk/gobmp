@@ -30,6 +30,7 @@ type PeerStateChange struct {
 	SpeakerIP       string         `json:"speaker_ip,omitempty"`   // remote address of the BMP TCP connection
 	RouterName      string         `json:"router_name,omitempty"`  // sysName from the BMP Initiation message
 	RouterDescr     string         `json:"router_descr,omitempty"` // sysDescr from the BMP Initiation message
+	PeerHash        string         `json:"peer_hash,omitempty"`
 	Name            string         `json:"name,omitempty"`
 	RemoteBGPID     string         `json:"remote_bgp_id,omitempty"`
 	RouterIP        string         `json:"router_ip,omitempty"`
