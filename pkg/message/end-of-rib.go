@@ -46,6 +46,11 @@ func endOfRIBFamily(update *bgp.Update) (uint16, uint8, bool) {
 	if attr.AttributeType != bgp.MP_UNREACH_NLRI || len(attr.Attribute) != 3 {
 		return 0, 0, false
 	}
+	// MP_UNREACH is optional, non-transitive and non-partial (RFC 4760 §4,
+	// RFC 4271 §4.3). Allow either length encoding and ignore the low bits.
+	if attr.AttributeTypeFlags&0xe0 != 0x80 {
+		return 0, 0, false
+	}
 	return binary.BigEndian.Uint16(attr.Attribute[:2]), attr.Attribute[2], true
 }
 
