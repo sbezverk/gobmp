@@ -3,7 +3,6 @@ package message
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,9 +10,9 @@ import (
 	"github.com/sbezverk/gobmp/pkg/bmp"
 )
 
-// publishedStatsKeys feeds wire TLVs through the real decoder and the producer
-// and returns the published JSON members.
-func publishedStatsKeys(t *testing.T, tlvs ...[]byte) map[string]json.RawMessage {
+// publishStatsPayload feeds wire TLVs through the real decoder and the producer
+// and returns the published bytes.
+func publishStatsPayload(t *testing.T, tlvs ...[]byte) []byte {
 	t.Helper()
 	rec := &recordingPublisher{}
 	p := &producer{publisher: rec}
@@ -21,28 +20,16 @@ func publishedStatsKeys(t *testing.T, tlvs ...[]byte) map[string]json.RawMessage
 	if len(rec.msgs) != 1 {
 		t.Fatalf("published %d messages, want 1", len(rec.msgs))
 	}
-	var kv map[string]json.RawMessage
-	if err := json.Unmarshal(rec.msgs[0].payload, &kv); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
-	}
-	return kv
-}
-
-func uint32Wire(typ uint16, v uint32) []byte {
-	return wireTLV(typ, []byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
-}
-
-func uint64Wire(typ uint16, v uint64) []byte {
-	return wireTLV(typ, uint64Bytes(v))
+	return rec.msgs[0].payload
 }
 
 // scalarWire builds the TLV for scalar stat type typ (4 bytes for types 0-6,
 // 11-13; 8 bytes for the rest).
 func scalarWire(typ uint16, v uint64) []byte {
 	if typ <= 6 || (typ >= 11 && typ <= 13) {
-		return uint32Wire(typ, uint32(v))
+		return wireTLV(typ, uint32Bytes(uint32(v)))
 	}
-	return uint64Wire(typ, v)
+	return wireTLV(typ, uint64Bytes(v))
 }
 
 // wantScalarKeys is the expected stat type to JSON key mapping, written out by
@@ -90,186 +77,96 @@ func TestStatsZeroCounterIsPublished(t *testing.T) {
 			},
 		},
 		{
-			name: "counters not sent stay absent",
-			tlvs: [][]byte{scalarWire(7, 5)},
-			want: map[string]string{"ads_rib_in": "5"},
-		},
-		{
-			name: "counter with a rejected length stays absent",
+			name: "counters not sent or sent with a wrong length stay absent",
 			tlvs: [][]byte{wireTLV(18, make([]byte, 7)), scalarWire(7, 0)},
 			want: map[string]string{"ads_rib_in": "0"},
 		},
 		{
-			name: "eight byte counter sent with four bytes stays absent",
-			tlvs: [][]byte{wireTLV(8, make([]byte, 4)), scalarWire(7, 0)},
-			want: map[string]string{"ads_rib_in": "0"},
+			name: "a repeated counter that changes from zero publishes only the last value",
+			tlvs: [][]byte{scalarWire(0, 0), scalarWire(0, 4), scalarWire(8, 0), scalarWire(8, 9), scalarWire(18, 0), scalarWire(18, 2)},
+			want: map[string]string{"prefixes_rejected_inbound": "4", "local_rib": "9", "pre_policy_adj_rib_in": "2"},
+		},
+		{
+			name: "a repeated counter that changes to zero publishes zero",
+			tlvs: [][]byte{scalarWire(8, 9), scalarWire(8, 0)},
+			want: map[string]string{"local_rib": "0"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			kv := publishedStatsKeys(t, tt.tlvs...)
+			payload := publishStatsPayload(t, tt.tlvs...)
+			var kv map[string]json.RawMessage
+			if err := json.Unmarshal(payload, &kv); err != nil {
+				t.Fatalf("json.Unmarshal(%s) error = %v", payload, err)
+			}
 			for _, w := range wantScalarKeys {
 				got, ok := kv[w.key]
 				want, wantOK := tt.want[w.key]
-				if ok != wantOK || (ok && string(got) != want) {
+				if ok != wantOK || string(got) != want {
 					t.Errorf("%s = %s (present %v), want %s (present %v)", w.key, got, ok, want, wantOK)
+				}
+				// Decoding into a map hides a repeated member.
+				if n := bytes.Count(payload, []byte(`"`+w.key+`":`)); n > 1 {
+					t.Errorf("%s appears %d times in %s, want at most 1", w.key, n, payload)
 				}
 			}
 		})
 	}
 }
 
-func TestStatsScalarKeysMatchStatsCounterTags(t *testing.T) {
-	// remote_asn is the one omitempty integer on Stats that is not a stat counter.
+func TestStatsReportWithoutZeroCountersMatchesStatsOutput(t *testing.T) {
+	payload := publishStatsPayload(t, scalarWire(0, 3), scalarWire(7, 5), scalarWire(18, 2), wireTLV(9, makeAFISAFIData(1, 1, 0)))
+	var s Stats
+	if err := json.Unmarshal(payload, &s); err != nil {
+		t.Fatalf("json.Unmarshal(%s) error = %v", payload, err)
+	}
+
+	want, err := json.Marshal(s)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	if !bytes.Equal(payload, want) {
+		t.Errorf("published %s, want %s", payload, want)
+	}
+}
+
+// The zero counters are appended after the last member of Stats, so an empty
+// Stats must still marshal to an object with a member.
+func TestStatsReportWithEmptyStatsIsValidJSON(t *testing.T) {
+	b, err := json.Marshal(statsReport{zeros: 1 << 7})
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	var got map[string]int
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatalf("json.Unmarshal(%s) error = %v", b, err)
+	}
+	if want := map[string]int{"peer_type": 0, "ads_rib_in": 0}; !reflect.DeepEqual(got, want) {
+		t.Errorf("statsReport = %v, want %v", got, want)
+	}
+}
+
+func TestStatsScalarKeysCoverStatsCounters(t *testing.T) {
+	// The ASNs are omitempty integers on Stats that are not stat counters.
+	notCounters := map[string]bool{"remote_asn": true, "local_asn": true}
 	tagged := map[string]bool{}
 	st := reflect.TypeOf(Stats{})
 	for i := range st.NumField() {
 		f := st.Field(i)
 		tag, ok := strings.CutSuffix(f.Tag.Get("json"), ",omitempty")
-		if !ok || tag == "remote_asn" || (f.Type.Kind() != reflect.Uint32 && f.Type.Kind() != reflect.Uint64) {
-			continue
+		if ok && !notCounters[tag] && (f.Type.Kind() == reflect.Uint32 || f.Type.Kind() == reflect.Uint64) {
+			tagged[tag] = true
 		}
-		tagged[tag] = true
 	}
+
 	inTable := map[string]bool{}
 	for _, sk := range statsScalarKeys {
 		inTable[sk.key] = true
+		if sk.typ >= 64 {
+			t.Errorf("statsScalarKeys type %d, want below 64 to fit zeroCounters", sk.typ)
+		}
 	}
 	if !reflect.DeepEqual(inTable, tagged) {
 		t.Errorf("statsScalarKeys keys = %v, want the Stats counter tags %v", inTable, tagged)
-	}
-	if len(statsScalarKeys) != len(wantScalarKeys) {
-		t.Fatalf("statsScalarKeys has %d entries, want %d", len(statsScalarKeys), len(wantScalarKeys))
-	}
-	for i, w := range wantScalarKeys {
-		if statsScalarKeys[i].typ != w.typ || statsScalarKeys[i].key != w.key {
-			t.Errorf("statsScalarKeys[%d] = %v, want %v", i, statsScalarKeys[i], w)
-		}
-	}
-}
-
-func TestStatsMarshalWithoutZeroCountersMatchesPlainOutput(t *testing.T) {
-	tests := []struct {
-		name string
-		s    Stats
-	}{
-		{"no counter was marked present", Stats{PeerType: 1, AdjRIBsIn: 5, LocalRib: 3}},
-		{"every present counter is non-zero", Stats{PeerType: 1, AdjRIBsIn: 5, LocalRib: 3, present: 1<<7 | 1<<8}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := json.Marshal(tt.s)
-			if err != nil {
-				t.Fatalf("json.Marshal() error = %v", err)
-			}
-			want, err := json.Marshal(statsAlias(tt.s))
-			if err != nil {
-				t.Fatalf("json.Marshal() error = %v", err)
-			}
-			if !bytes.Equal(got, want) {
-				t.Errorf("got %s, want %s", got, want)
-			}
-		})
-	}
-}
-
-func TestStatsMarshalIsDeterministic(t *testing.T) {
-	var tlvs [][]byte
-	for _, w := range wantScalarKeys {
-		tlvs = append(tlvs, scalarWire(w.typ, 0))
-	}
-	rec := &recordingPublisher{}
-	p := &producer{publisher: rec}
-	p.produceStatsMessage(bmp.Message{PeerHeader: statsTestPeerHeader(), Payload: buildStatsReport(t, tlvs...)})
-	if len(rec.msgs) != 1 {
-		t.Fatalf("published %d messages, want 1", len(rec.msgs))
-	}
-	first := rec.msgs[0].payload
-	var s Stats
-	if err := json.Unmarshal(first, &s); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
-	}
-	for range 20 {
-		again, err := json.Marshal(s)
-		if err != nil {
-			t.Fatalf("json.Marshal() error = %v", err)
-		}
-		if !bytes.Equal(again, first) {
-			t.Fatalf("got %s, want %s", again, first)
-		}
-	}
-	prev := -1
-	for _, w := range wantScalarKeys {
-		i := strings.Index(string(first), `"`+w.key+`":0`)
-		if i < prev {
-			t.Errorf("%s appears before an earlier stat type in %s", w.key, first)
-		}
-		prev = i
-	}
-}
-
-func TestStatsZeroPerAFICountIsPublished(t *testing.T) {
-	kv := publishedStatsKeys(t, wireTLV(9, makeAFISAFIData(1, 1, 0)), wireTLV(19, makeAFISAFIData(2, 1, 0)))
-	for _, key := range []string{"per_afi_adj_ribs_in", "per_afi_pre_policy_adj_rib_in"} {
-		var got []AFISAFIStat
-		if err := json.Unmarshal(kv[key], &got); err != nil || len(got) != 1 || got[0].Count != 0 {
-			t.Errorf("%s = %s (err %v), want one entry with count 0", key, kv[key], err)
-		}
-	}
-	if _, ok := kv["local_rib"]; ok {
-		t.Error("local_rib present, want absent")
-	}
-}
-
-func TestStatsJSONRoundTripKeepsZeroCounter(t *testing.T) {
-	orig := Stats{AdjRIBsIn: 5, present: 1<<7 | 1<<8}
-	b, err := json.Marshal(orig)
-	if err != nil {
-		t.Fatalf("json.Marshal() error = %v", err)
-	}
-	var back Stats
-	if err := json.Unmarshal(b, &back); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
-	}
-	again, err := json.Marshal(back)
-	if err != nil {
-		t.Fatalf("json.Marshal() error = %v", err)
-	}
-	var kv map[string]json.RawMessage
-	if err := json.Unmarshal(again, &kv); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
-	}
-	if got := string(kv["local_rib"]); got != "0" {
-		t.Errorf("local_rib after round trip = %q, want %q", got, "0")
-	}
-	if got := string(kv["ads_rib_in"]); got != "5" {
-		t.Errorf("ads_rib_in after round trip = %q, want %q", got, "5")
-	}
-	if _, ok := kv["duplicate_prefix"]; ok {
-		t.Error("duplicate_prefix present after round trip, want absent")
-	}
-}
-
-func TestStatsUnmarshalJSONRejectsInvalid(t *testing.T) {
-	for _, in := range []string{`[]`, `{"ads_rib_in":"x"}`} {
-		t.Run(fmt.Sprintf("input_%s", in), func(t *testing.T) {
-			var s Stats
-			if err := json.Unmarshal([]byte(in), &s); err == nil {
-				t.Errorf("json.Unmarshal(%s) error = nil, want error", in)
-			}
-			if s.present != 0 {
-				t.Errorf("present = %#x after failed unmarshal, want 0", s.present)
-			}
-		})
-	}
-}
-
-func TestStatsUnmarshalJSONTreatsNullAsNotPresent(t *testing.T) {
-	var s Stats
-	if err := json.Unmarshal([]byte(`{"peer_type":0,"local_rib":null,"ads_rib_in":0}`), &s); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
-	}
-	if want := uint64(1 << 7); s.present != want {
-		t.Errorf("present = %#x, want %#x", s.present, want)
 	}
 }

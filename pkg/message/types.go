@@ -1082,8 +1082,4 @@ type Stats struct {
 	PerAFIPostPolicyAdjRIBOutRPKIValid []AFISAFIStat `json:"per_afi_post_policy_adj_rib_out_rpki_valid,omitempty"`
 	// Type 43: Per-AFI/SAFI post-policy Adj-RIB-Out routes with RPKI state NotFound (RFC 9972)
 	PerAFIPostPolicyAdjRIBOutRPKINotFound []AFISAFIStat `json:"per_afi_post_policy_adj_rib_out_rpki_not_found,omitempty"`
-
-	// present has bit N set when the report carried a scalar counter of stat type N,
-	// so a counter reported as 0 is published and a counter not sent stays absent.
-	present uint64
 }
