@@ -27,6 +27,12 @@ Message updates and major project changes should be documented here.
 
 - `validator_v2` TLS flags are no longer Kafka specific, as they apply to whichever messaging server is used. `--kafka-tls`, `--kafka-ca`, `--kafka-client-cert` and `--kafka-client-key` are now `--enable-tls`, `--server-ca`, `--client-cert` and `--client-key`. The `gobmp` flags and configuration keys are unchanged. TLS for the NATS consumer requires a `tls://` server URL; `gobmp` does not yet publish to NATS over TLS
 
+### 2026-12-16
+
+#### Fixed
+
+- Statistics Report messages left out a scalar counter that the router sent as 0 (for example `ads_rib_in`, `local_rib`), so it looked like a counter that was not sent (RFC 9972 §5). A counter in the report is now published even when it is 0, and a counter not in the report stays absent. No new JSON keys, and the Go `Stats` type is unchanged
+
 ### 2026-12-11
 
 #### Added
