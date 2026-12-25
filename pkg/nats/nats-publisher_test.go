@@ -1,6 +1,7 @@
 package nats
 
 import (
+	"crypto/tls"
 	"errors"
 	"strings"
 	"testing"
@@ -344,4 +345,37 @@ func TestConnectionClosed(t *testing.T) {
 		t.Errorf("connection closed by Stop: OnConnectionLost called %d times in all, want 1", lost)
 	}
 	newPublisher(nil, &fakeJetStream{}).connectionClosed() // nil OnConnectionLost only logs
+}
+
+// TestClientOptionsTLS checks that TLS is requested only when a TLS
+// configuration is given.
+func TestClientOptionsTLS(t *testing.T) {
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	tests := []struct {
+		name       string
+		cfg        *Config
+		wantSecure bool
+	}{
+		{name: "plaintext", cfg: &Config{}},
+		{name: "TLS", cfg: &Config{NatsTLS: tlsCfg}, wantSecure: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := natsgo.GetDefaultOptions()
+			for _, opt := range clientOptions(tt.cfg) {
+				if err := opt(&o); err != nil {
+					t.Fatalf("option: %v", err)
+				}
+			}
+			if o.Secure != tt.wantSecure {
+				t.Errorf("Secure = %t, want %t", o.Secure, tt.wantSecure)
+			}
+			if tt.wantSecure && o.TLSConfig != tlsCfg {
+				t.Errorf("TLSConfig = %v, want the configured TLS settings", o.TLSConfig)
+			}
+			if o.MaxReconnect != maxReconnects {
+				t.Errorf("MaxReconnect = %d, want %d: the connection options must be kept", o.MaxReconnect, maxReconnects)
+			}
+		})
+	}
 }

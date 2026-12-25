@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/golang/glog"
-	"github.com/sbezverk/gobmp/pkg/kafka"
+	"github.com/sbezverk/gobmp/pkg/config"
 	"github.com/sbezverk/tools/kafka_consumer"
 )
 
@@ -601,7 +601,7 @@ func validateTLSParams() (*tls.Config, error) {
 	var tlsCfg *tls.Config
 	if enableTLS {
 		var err error
-		tlsCfg, err = kafka.NewTLSConfig(serverCA, clientCert, clientKey)
+		tlsCfg, err = config.NewTLSConfig(serverCA, clientCert, clientKey)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create a messaging server TLS config: %v", err)
 		}
