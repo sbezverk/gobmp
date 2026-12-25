@@ -87,7 +87,7 @@ type Config struct {
 	// by Stop, as when the reconnect attempts run out; every later publish
 	// fails. nil only logs it.
 	OnConnectionLost func()
-	// natsTLS carries the TLS configuration for NATS connections.
+	// NatsTLS carries the TLS configuration for NATS connections. nil means plaintext.
 	NatsTLS *tls.Config
 }
 
@@ -388,6 +388,17 @@ func NewPublisher(natsSrv string) (pub.Publisher, error) {
 	return NewPublisherWithConfig(&Config{ServerAddress: natsSrv})
 }
 
+// clientOptions returns the connection options for c, which add TLS when
+// c.NatsTLS is set.
+func clientOptions(c *Config) []nats.Option {
+	opts := connectOptions()
+	if c.NatsTLS != nil {
+		opts = append(opts, nats.Secure(c.NatsTLS))
+	}
+
+	return opts
+}
+
 // NewPublisherWithConfig instantiates a new instance of a NATS publisher.
 func NewPublisherWithConfig(cfg *Config) (pub.Publisher, error) {
 	if cfg == nil {
@@ -398,11 +409,7 @@ func NewPublisherWithConfig(cfg *Config) (pub.Publisher, error) {
 		return nil, err
 	}
 	glog.Infof("Initializing NATS producer client (max pending acks %d, ack timeout %s)", c.MaxPendingAcks, c.AckTimeout)
-	opts := connectOptions()
-	if c.NatsTLS != nil {
-		opts = append(opts, nats.Secure(c.NatsTLS))
-	}
-	nc, err := nats.Connect(c.ServerAddress, opts...)
+	nc, err := nats.Connect(c.ServerAddress, clientOptions(&c)...)
 	if err != nil {
 		return nil, err
 	}

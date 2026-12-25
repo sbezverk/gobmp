@@ -71,7 +71,9 @@ type KafkaConfig struct {
 	// required topics before starting gobmp when this is set.
 	SkipTopicCreation bool `yaml:"skip_topic_creation"`
 
-	// Kafka specific TLS configuration keys will be deprecated on Dec 24th, 2027 in favor of unified TLS configuration.
+	// The four Kafka TLS settings below are deprecated in favor of EnableTLS, ServerCA,
+	// ClientCert and ClientKey on Config, and are removed on Dec 24th, 2027. Config.TLSConfig
+	// reconciles them with the unified settings.
 
 	// KafkaTLS enables TLS on broker connections. Brokers exposing a TLS-only
 	// listener refuse plaintext, so this is required to reach them.
@@ -101,13 +103,21 @@ type Config struct {
 	MaxPassiveConnections int      `yaml:"max_passive_connections"`
 	ActiveMode            bool     `yaml:"active_mode"`
 	SpeakersList          []string `yaml:"speakers_list"`
-	// Unified TLS configuration, when provided, will be used for TLS or mTLS to connect to either messaging system (Kafka or NATS)
+	// TLS settings for the connection to the messaging server, Kafka or NATS.
+	// EnableTLS turns TLS on, ServerCA is an optional PEM bundle that verifies the server
+	// (empty means the host trust store), and ClientCert with ClientKey, which must be given
+	// together, add mutual TLS.
 	EnableTLS  bool   `yaml:"enable_tls"`
 	ServerCA   string `yaml:"server_ca"`
 	ClientCert string `yaml:"client_cert"`
 	ClientKey  string `yaml:"client_key"`
 }
 
+// TLSConfig returns the TLS configuration for the messaging server connection, or nil
+// when TLS is off. The deprecated Kafka settings are merged in only for the Kafka
+// publisher: a unified value wins, a value set in both places must be equal, and
+// a deprecated value that is used is logged as such. A CA, client certificate or key
+// without TLS enabled is an error. It does not modify c.
 func (c *Config) TLSConfig() (*tls.Config, error) {
 	ca, cert, key := strings.TrimSpace(c.ServerCA), strings.TrimSpace(c.ClientCert), strings.TrimSpace(c.ClientKey)
 	on := c.EnableTLS

@@ -215,18 +215,9 @@ func (p *publisher) Stop() {
 	})
 }
 
-// NewKafkaPublisher instantiates a new Kafka publisher. When SkipTopicCreation
-// is true, topics must already exist because startup skips Admin API topic
-// creation and validation.
-func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
-	glog.Infof("Initializing Kafka producer client")
-	if err := validator(kConfig); err != nil {
-		glog.Errorf("Failed to validate Kafka config: %v with error: %+v", kConfig, err)
-		return nil, err
-	}
-	if glog.V(6) {
-		sarama.Logger = log.New(os.Stdout, "[sarama]      ", log.LstdFlags)
-	}
+// newSaramaConfig returns the Sarama client configuration for kConfig. A non-nil
+// kConfig.KafkaTLS enables TLS on every connection to the brokers.
+func newSaramaConfig(kConfig *Config) *sarama.Config {
 	cfg := sarama.NewConfig()
 	cfg.ClientID = "gobmp-producer" + "_" + strconv.Itoa(rand.Intn(1000))
 	cfg.Producer.Return.Successes = true
@@ -242,6 +233,23 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 		cfg.Net.TLS.Enable = true
 		cfg.Net.TLS.Config = kConfig.KafkaTLS
 	}
+
+	return cfg
+}
+
+// NewKafkaPublisher instantiates a new Kafka publisher. When SkipTopicCreation
+// is true, topics must already exist because startup skips Admin API topic
+// creation and validation.
+func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
+	glog.Infof("Initializing Kafka producer client")
+	if err := validator(kConfig); err != nil {
+		glog.Errorf("Failed to validate Kafka config: %v with error: %+v", kConfig, err)
+		return nil, err
+	}
+	if glog.V(6) {
+		sarama.Logger = log.New(os.Stdout, "[sarama]      ", log.LstdFlags)
+	}
+	cfg := newSaramaConfig(kConfig)
 
 	kafkaSrvs := strings.Split(kConfig.ServerAddress, ",")
 	var (

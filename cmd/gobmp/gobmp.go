@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -72,12 +73,11 @@ func init() {
 	flag.StringVar(&serverCA, "server-ca", "", "Path to the messaging server CA certificate")
 	flag.StringVar(&clientCert, "client-cert", "", "Path to the messaging server client certificate")
 	flag.StringVar(&clientKey, "client-key", "", "Path to the messaging server client key")
-	// To be removed in favor of unified TLS configuration (enable-tls, server-ca, client-cert, client-key) Dec 24th, 2027
+	// Deprecated Kafka-only equivalents of the four flags above, removed on Dec 24th, 2027.
 	flag.BoolVar(&kafkaTLS, "kafka-tls", false, "Use TLS when connecting to the Kafka broker. Required by brokers exposing a TLS-only listener (commonly :9094). (Deprecated on Dec 24th, 2027 in favor of unified TLS configuration)")
 	flag.StringVar(&kafkaCA, "kafka-ca", "", "Path to a PEM CA bundle used to verify the Kafka broker certificate. Empty uses the system trust store. Only used with -kafka-tls. (Deprecated on Dec 24th, 2027 in favor of unified TLS configuration)")
 	flag.StringVar(&kafkaClientCert, "kafka-client-cert", "", "Path to a PEM-encoded client certificate for Kafka Mutual TLS authentication. Only used with -kafka-tls. (Deprecated on Dec 24th, 2027 in favor of unified TLS configuration)")
 	flag.StringVar(&kafkaClientKey, "kafka-client-key", "", "Path to the private key corresponding to the Kafka client certificate. Only used with -kafka-tls. (Deprecated on Dec 24th, 2027 in favor of unified TLS configuration)")
-	// -------------------------------------------
 	flag.StringVar(&natsSrv, "nats-server", "", "URL to access NATS server")
 	flag.IntVar(&natsMaxPendingAcks, "nats-max-pending-acks", defaultNATSMaxPendingAcks, "Maximum NATS JetStream publishes awaiting acknowledgement; at the limit publishing waits, holding up the BMP connection")
 	flag.IntVar(&natsAckTimeoutMs, "nats-ack-timeout-ms", defaultNATSAckTimeoutMs, "Time in ms a NATS JetStream publish waits for its acknowledgement before it is logged as failed and the message dropped")
@@ -151,11 +151,10 @@ func main() {
 		}
 	case config.PublisherTypeNATS:
 		if cfg.NATSConfig != nil && cfg.NATSConfig.NatsSrv != "" {
-			natsCfg, err := natsPublisherConfig(cfg.NATSConfig)
+			natsCfg, err := natsPublisherConfig(cfg.NATSConfig, tlsCfg)
 			if err != nil {
 				fatal("%v", err)
 			}
-			natsCfg.NatsTLS = tlsCfg
 			cfg.Publisher, err = nats.NewPublisherWithConfig(natsCfg)
 			if err != nil {
 				fatal("failed to initialize NATS publisher with error: %+v", err)
@@ -169,8 +168,7 @@ func main() {
 		if cfg.KafkaConfig == nil {
 			cfg.KafkaConfig = &config.KafkaConfig{}
 		}
-		kConfig := toKafkaPublisherConfig(cfg.KafkaConfig)
-		kConfig.KafkaTLS = tlsCfg
+		kConfig := toKafkaPublisherConfig(cfg.KafkaConfig, tlsCfg)
 		cfg.Publisher, err = kafka.NewKafkaPublisher(kConfig)
 		if err != nil {
 			fatal("failed to initialize Kafka publisher with error: %+v", err)
@@ -201,20 +199,21 @@ func defaultKafkaConfig() *config.KafkaConfig {
 	return &config.KafkaConfig{KafkaTpRetnTimeMs: v}
 }
 
-func toKafkaPublisherConfig(c *config.KafkaConfig) *kafka.Config {
+func toKafkaPublisherConfig(c *config.KafkaConfig, tlsCfg *tls.Config) *kafka.Config {
 	return &kafka.Config{
 		ServerAddress:        c.KafkaSrv,
 		TopicRetentionTimeMs: strconv.Itoa(c.KafkaTpRetnTimeMs),
 		TopicPrefix:          c.KafkaTopicPrefix,
 		SkipTopicCreation:    c.SkipTopicCreation,
+		KafkaTLS:             tlsCfg,
 	}
 }
 
 // defaultNATSConfig returns a NATSConfig pre-populated with the
 // acknowledgement defaults, used when a NATS CLI flag creates it.
 // natsPublisherConfig returns the NATS publisher configuration for c, or an
-// error for an ack timeout over maxNATSAckTimeoutMs.
-func natsPublisherConfig(c *config.NATSConfig) (*nats.Config, error) {
+// error for an ack timeout over maxNATSAckTimeoutMs. A non-nil tlsCfg enables TLS.
+func natsPublisherConfig(c *config.NATSConfig, tlsCfg *tls.Config) (*nats.Config, error) {
 	if c.NatsAckTimeoutMs > maxNATSAckTimeoutMs {
 		return nil, fmt.Errorf("invalid nats_ack_timeout_ms %d: must be <= %d", c.NatsAckTimeoutMs, maxNATSAckTimeoutMs)
 	}
@@ -222,6 +221,7 @@ func natsPublisherConfig(c *config.NATSConfig) (*nats.Config, error) {
 		ServerAddress:  c.NatsSrv,
 		MaxPendingAcks: c.NatsMaxPendingAcks,
 		AckTimeout:     time.Duration(c.NatsAckTimeoutMs) * time.Millisecond,
+		NatsTLS:        tlsCfg,
 		// Exit rather than drop every message: once restarted, goBMP gets
 		// each router's full table again.
 		OnConnectionLost: func() {
@@ -382,8 +382,9 @@ func applyConfigOverrides(cfg *config.Config, fs *flag.FlagSet) error {
 			} else {
 				cfg.KafkaConfig.SkipTopicCreation = v
 			}
-
-			// Deprecated on Dec 24th, 2027 in favor of unified TLS configuration.
+		// The kafka-tls, kafka-ca, kafka-client-cert and kafka-client-key flags are deprecated
+		// in favor of enable-tls, server-ca, client-cert and client-key. They are removed on
+		// Dec 24th, 2027. Config.TLSConfig reconciles them with the unified settings.
 		case "kafka-tls":
 			if cfg.KafkaConfig == nil {
 				cfg.KafkaConfig = defaultKafkaConfig()
@@ -404,8 +405,6 @@ func applyConfigOverrides(cfg *config.Config, fs *flag.FlagSet) error {
 				cfg.KafkaConfig = defaultKafkaConfig()
 			}
 			cfg.KafkaConfig.KafkaClientKey = kafkaClientKey
-			// ^^^ Deprecated on Dec 24th, 2027 in favor of unified TLS configuration.
-
 		case "enable-tls":
 			cfg.EnableTLS = true
 		case "server-ca":

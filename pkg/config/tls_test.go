@@ -99,7 +99,7 @@ func TestNewTLSConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, err := newTLSConfig(tt.caFile, "", "")
+			cfg, err := NewTLSConfig(tt.caFile, "", "")
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("expected an error, got nil (cfg=%v)", cfg)
@@ -144,9 +144,9 @@ func TestNewTLSConfigClientCertificate(t *testing.T) {
 	otherKeyFile := write("other-client-key.pem", otherKeyPEM)
 
 	t.Run("loads client identity with system broker roots", func(t *testing.T) {
-		cfg, err := newTLSConfig("", certFile, keyFile)
+		cfg, err := NewTLSConfig("", certFile, keyFile)
 		if err != nil {
-			t.Fatalf("newTLSConfig: %v", err)
+			t.Fatalf("NewTLSConfig: %v", err)
 		}
 		if cfg.RootCAs != nil {
 			t.Error("RootCAs is set, want system trust store")
@@ -161,9 +161,9 @@ func TestNewTLSConfigClientCertificate(t *testing.T) {
 
 	t.Run("loads client identity with custom broker roots", func(t *testing.T) {
 		brokerCA := write("broker-ca.pem", selfSignedCAPEM(t))
-		cfg, err := newTLSConfig(brokerCA, certFile, keyFile)
+		cfg, err := NewTLSConfig(brokerCA, certFile, keyFile)
 		if err != nil {
-			t.Fatalf("newTLSConfig: %v", err)
+			t.Fatalf("NewTLSConfig: %v", err)
 		}
 		if cfg.RootCAs == nil {
 			t.Error("RootCAs is nil, want custom broker CA pool")
@@ -174,28 +174,28 @@ func TestNewTLSConfigClientCertificate(t *testing.T) {
 	})
 
 	t.Run("rejects certificate without key", func(t *testing.T) {
-		if _, err := newTLSConfig("", certFile, ""); err == nil {
-			t.Fatal("newTLSConfig succeeded with only a client certificate")
+		if _, err := NewTLSConfig("", certFile, ""); err == nil {
+			t.Fatal("NewTLSConfig succeeded with only a client certificate")
 		}
 	})
 
 	t.Run("rejects key without certificate", func(t *testing.T) {
-		if _, err := newTLSConfig("", "", keyFile); err == nil {
-			t.Fatal("newTLSConfig succeeded with only a client key")
+		if _, err := NewTLSConfig("", "", keyFile); err == nil {
+			t.Fatal("NewTLSConfig succeeded with only a client key")
 		}
 	})
 
 	t.Run("rejects unreadable client certificate", func(t *testing.T) {
-		if _, err := newTLSConfig("", filepath.Join(dir, "missing.pem"), keyFile); err == nil {
-			t.Fatal("newTLSConfig succeeded with a missing client certificate")
+		if _, err := NewTLSConfig("", filepath.Join(dir, "missing.pem"), keyFile); err == nil {
+			t.Fatal("NewTLSConfig succeeded with a missing client certificate")
 		}
 	})
 
 	t.Run("rejects mismatched certificate and key", func(t *testing.T) {
-		if _, err := newTLSConfig("", certFile, otherKeyFile); err == nil {
-			t.Fatal("newTLSConfig succeeded with a mismatched client key")
+		if _, err := NewTLSConfig("", certFile, otherKeyFile); err == nil {
+			t.Fatal("NewTLSConfig succeeded with a mismatched client key")
 		}
-		if _, err := newTLSConfig("", otherCertFile, otherKeyFile); err != nil {
+		if _, err := NewTLSConfig("", otherCertFile, otherKeyFile); err != nil {
 			t.Fatalf("control pair should be valid: %v", err)
 		}
 	})

@@ -14,6 +14,6 @@ type Config struct {
 	// Use with Kafka 4.0+ or clusters where the client lacks CreateTopics
 	// permission. Topics must be pre-created before starting gobmp.
 	SkipTopicCreation bool
-	// KafkaTLS carries the TLS configuration for Kafka connections.
+	// KafkaTLS carries the TLS configuration for Kafka connections. nil means plaintext.
 	KafkaTLS *tls.Config
 }

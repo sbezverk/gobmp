@@ -27,12 +27,17 @@ services:
     image: nats:2.15.4-alpine
     container_name: nats
     hostname: nats
+    # Debug logging shows whether each client connected with TLS, and the monitoring
+    # endpoint (connz) reports the TLS version and client certificate per connection.
     command:
       - "--jetstream"
       - "--store_dir=/data"
       - "--port=4222"
+      - "--debug"
+      - "--http_port=8222"
     ports:
       - "127.0.0.1:4222:4222"
+      - "127.0.0.1:8222:8222"
     networks:
       gobmp-frr-1:
         ipv4_address: 10.1.1.4

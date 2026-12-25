@@ -29,10 +29,15 @@ services:
     hostname: nats
     # The server requires and verifies client certificates (see
     # configs/nats-server.conf), so every client is authenticated with mTLS.
+    # Debug logging shows whether each client connected with TLS, and the monitoring
+    # endpoint (connz) reports the TLS version and client certificate per connection.
     command:
       - "--config=/etc/nats/nats-server.conf"
+      - "--debug"
+      - "--http_port=8222"
     ports:
       - "127.0.0.1:4222:4222"
+      - "127.0.0.1:8222:8222"
     volumes:
       - ./configs/nats-server.conf:/etc/nats/nats-server.conf:ro
       - ./certs/ca.crt:/etc/nats/certs/ca.crt:ro

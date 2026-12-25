@@ -329,6 +329,13 @@ jobs:
             --test-file=./cmd/validator_v2/testcases/ipv4_ipv6_vpnv4_vpnv6_route_role/ipv4_unicast_announce_frr.json \
             --v=3
         continue-on-error: true
+      - name: Report NATS connection security (no TLS)
+        if: always()
+        run: |
+          echo "== NATS server log: client connections and TLS handshakes"
+          docker logs nats 2>&1 | grep -E "Client connection created|TLS handshake complete|TLS version" || true
+          echo "== NATS open connections (connz)"
+          curl -s "http://127.0.0.1:8222/connz?auth=true" | jq -r '.connections[] | "cid=\(.cid) name=\(.name // "-") ip=\(.ip) tls=\(.tls_version // "none") cipher=\(.tls_cipher_suite // "-") client_cert=\(([.tls_peer_certs[]?.subject] | join(",")) | if . == "" then "none" else . end)"' || true
       - name: Check on failures
         if: steps.session_5.outcome != 'success' || steps.validation_5.outcome != 'success'
         run: |
@@ -420,6 +427,13 @@ jobs:
             --test-file=./cmd/validator_v2/testcases/ipv4_ipv6_vpnv4_vpnv6_route_role/ipv4_unicast_announce_frr.json \
             --v=3
         continue-on-error: true
+      - name: Report NATS connection security (mTLS)
+        if: always()
+        run: |
+          echo "== NATS server log: client connections and TLS handshakes"
+          docker logs nats 2>&1 | grep -E "Client connection created|TLS handshake complete|TLS version" || true
+          echo "== NATS open connections (connz)"
+          curl -s "http://127.0.0.1:8222/connz?auth=true" | jq -r '.connections[] | "cid=\(.cid) name=\(.name // "-") ip=\(.ip) tls=\(.tls_version // "none") cipher=\(.tls_cipher_suite // "-") client_cert=\(([.tls_peer_certs[]?.subject] | join(",")) | if . == "" then "none" else . end)"' || true
       - name: Check on failures
         if: steps.session_5.outcome != 'success' || steps.validation_5.outcome != 'success'
         run: |

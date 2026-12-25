@@ -7,16 +7,16 @@ import (
 	"os"
 )
 
-// newTLSConfig builds the client TLS configuration used for messaging server
+// NewTLSConfig builds the client TLS configuration used for messaging server
 // connections. caFile is an optional path to a PEM bundle to verify the
 // messaging server's certificate against; when empty the host's system trust store is
 // used.
 //
 // This is one-way (server-authenticated) TLS by default. If clientCert and clientKey
 // are provided, mutual TLS is enabled and the client presents its certificate.
-func newTLSConfig(caFile, clientCert, clientKey string) (*tls.Config, error) {
+func NewTLSConfig(caFile, clientCert, clientKey string) (*tls.Config, error) {
 	if (clientCert == "") != (clientKey == "") {
-		return nil, fmt.Errorf("messaging: client certificate and key must be provided together")
+		return nil, fmt.Errorf("messaging server: client certificate and key must be provided together")
 	}
 
 	cfg := &tls.Config{
@@ -47,11 +47,4 @@ func newTLSConfig(caFile, clientCert, clientKey string) (*tls.Config, error) {
 	}
 
 	return cfg, nil
-}
-
-// NewTLSConfig builds a client TLS configuration for messaging server connections.
-// An empty CA path uses the system trust store. Supplying both clientCert and
-// clientKey enables mutual TLS.
-func NewTLSConfig(caFile, clientCert, clientKey string) (*tls.Config, error) {
-	return newTLSConfig(caFile, clientCert, clientKey)
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"flag"
 	"os"
 	"reflect"
@@ -798,7 +799,7 @@ func TestToKafkaPublisherConfig(t *testing.T) {
 		SkipTopicCreation: true,
 	}
 
-	got := toKafkaPublisherConfig(kafkaConfig)
+	got := toKafkaPublisherConfig(kafkaConfig, nil)
 	if got.ServerAddress != kafkaConfig.KafkaSrv {
 		t.Errorf("ServerAddress = %q, want %q", got.ServerAddress, kafkaConfig.KafkaSrv)
 	}
@@ -809,7 +810,12 @@ func TestToKafkaPublisherConfig(t *testing.T) {
 		t.Errorf("Kafka publisher options were not copied: %+v", got)
 	}
 	if got.KafkaTLS != nil {
-		t.Errorf("KafkaTLS = %v, want nil: the resolved TLS configuration is set by main", got.KafkaTLS)
+		t.Errorf("KafkaTLS = %v, want nil without a TLS configuration", got.KafkaTLS)
+	}
+
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if got := toKafkaPublisherConfig(kafkaConfig, tlsCfg); got.KafkaTLS != tlsCfg {
+		t.Errorf("KafkaTLS = %v, want the TLS configuration that was passed in", got.KafkaTLS)
 	}
 }
 
@@ -1001,7 +1007,7 @@ func TestApplyConfigOverrides_NatsAckOptions_WithoutNats(t *testing.T) {
 }
 
 func TestNATSPublisherConfig(t *testing.T) {
-	got, err := natsPublisherConfig(&config.NATSConfig{NatsSrv: "nats://127.0.0.1:4222", NatsMaxPendingAcks: 16, NatsAckTimeoutMs: 1500})
+	got, err := natsPublisherConfig(&config.NATSConfig{NatsSrv: "nats://127.0.0.1:4222", NatsMaxPendingAcks: 16, NatsAckTimeoutMs: 1500}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1011,8 +1017,20 @@ func TestNATSPublisherConfig(t *testing.T) {
 	if got.OnConnectionLost == nil {
 		t.Error("OnConnectionLost is nil: goBMP would keep running with every publish failing")
 	}
-	if _, err := natsPublisherConfig(&config.NATSConfig{NatsAckTimeoutMs: maxNATSAckTimeoutMs + 1}); err == nil {
+	if got.NatsTLS != nil {
+		t.Errorf("NatsTLS = %v, want nil without a TLS configuration", got.NatsTLS)
+	}
+	if _, err := natsPublisherConfig(&config.NATSConfig{NatsAckTimeoutMs: maxNATSAckTimeoutMs + 1}, nil); err == nil {
 		t.Error("ack timeout over the cap: error = nil, want an error")
+	}
+
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	got, err = natsPublisherConfig(&config.NATSConfig{NatsSrv: "tls://127.0.0.1:4222"}, tlsCfg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.NatsTLS != tlsCfg {
+		t.Errorf("NatsTLS = %v, want the TLS configuration that was passed in", got.NatsTLS)
 	}
 }
 
