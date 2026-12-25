@@ -227,30 +227,20 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 	if glog.V(6) {
 		sarama.Logger = log.New(os.Stdout, "[sarama]      ", log.LstdFlags)
 	}
-	config := sarama.NewConfig()
-	config.ClientID = "gobmp-producer" + "_" + strconv.Itoa(rand.Intn(1000))
-	config.Producer.Return.Successes = true
-	config.Producer.Return.Errors = true
-	config.Admin.Retry.Max = adminRetryMax
-	config.Admin.Retry.Backoff = time.Second
-	config.Metadata.Retry.Max = 300
-	config.Metadata.Retry.Backoff = time.Second * 10
-	config.Net.ReadTimeout = netReadTimeout
-	config.Version = sarama.V3_0_0_0
+	cfg := sarama.NewConfig()
+	cfg.ClientID = "gobmp-producer" + "_" + strconv.Itoa(rand.Intn(1000))
+	cfg.Producer.Return.Successes = true
+	cfg.Producer.Return.Errors = true
+	cfg.Admin.Retry.Max = adminRetryMax
+	cfg.Admin.Retry.Backoff = time.Second
+	cfg.Metadata.Retry.Max = 300
+	cfg.Metadata.Retry.Backoff = time.Second * 10
+	cfg.Net.ReadTimeout = netReadTimeout
+	cfg.Version = sarama.V3_0_0_0
 
-	if kConfig.TLS {
-		tlsConfig, err := newTLSConfig(kConfig.CAFile, kConfig.ClientCert, kConfig.ClientKey)
-		if err != nil {
-			glog.Errorf("failed to build TLS config with error: %+v", err)
-			return nil, err
-		}
-		config.Net.TLS.Enable = true
-		config.Net.TLS.Config = tlsConfig
-		if kConfig.ClientCert != "" && kConfig.ClientKey != "" {
-			glog.V(5).Infof("Kafka Mutual TLS enabled (ca: %q), client cert: %q", kConfig.CAFile, kConfig.ClientCert)
-		} else {
-			glog.V(5).Infof("Kafka TLS enabled (ca: %q)", kConfig.CAFile)
-		}
+	if kConfig.KafkaTLS != nil {
+		cfg.Net.TLS.Enable = true
+		cfg.Net.TLS.Config = kConfig.KafkaTLS
 	}
 
 	kafkaSrvs := strings.Split(kConfig.ServerAddress, ",")
@@ -265,12 +255,12 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 		}
 	}()
 	if !kConfig.SkipTopicCreation {
-		ca, err = sarama.NewClusterAdmin(kafkaSrvs, config)
+		ca, err = sarama.NewClusterAdmin(kafkaSrvs, cfg)
 		if err != nil {
 			glog.Errorf("failed to create cluster admin: %+v", err)
 			return nil, err
 		}
-		cb, err := waitForControllerBrokerConnection(ca, config, brockerConnectTimeout)
+		cb, err := waitForControllerBrokerConnection(ca, cfg, brockerConnectTimeout)
 		if err != nil {
 			glog.Errorf("failed to open connection to the controller broker with error: %+v\n", err)
 			return nil, err
@@ -292,7 +282,7 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 	} else {
 		glog.Infof("Kafka topic creation skipped; topics must be pre-created before publishing")
 	}
-	producer, err := sarama.NewAsyncProducer(kafkaSrvs, config)
+	producer, err := sarama.NewAsyncProducer(kafkaSrvs, cfg)
 	if err != nil {
 		glog.Errorf("New Kafka publisher failed to start new async producer with error: %+v", err)
 		return nil, err
@@ -321,7 +311,7 @@ func NewKafkaPublisher(kConfig *Config) (pub.Publisher, error) {
 		stopCh:       stopCh,
 		doneCh:       doneCh,
 		clusterAdmin: ca,
-		config:       config,
+		config:       cfg,
 		producer:     producer,
 		topicPrefix:  kConfig.TopicPrefix,
 	}, nil
@@ -359,20 +349,6 @@ func validator(kConfig *Config) error {
 	}
 	if i < -1 {
 		return fmt.Errorf("kafka topic retention time can not be less than 0")
-	}
-	if kConfig.TLS {
-		// For Mutual TLS both must be provided, but if both are absent, then it is a normal TLS connection
-		if (kConfig.ClientCert != "") != (kConfig.ClientKey != "") {
-			return errors.New("kafka TLS is enabled both KafkaClientCert and KafkaClientKey both must be provided or both absent")
-		}
-	} else {
-		// If TLS is not enabled, neither KafkaClientCert nor KafkaClientKey should be provided
-		if kConfig.ClientCert != "" {
-			return errors.New("kafka TLS is not enabled but KafkaClientCert is provided")
-		}
-		if kConfig.ClientKey != "" {
-			return errors.New("kafka TLS is not enabled but KafkaClientKey is provided")
-		}
 	}
 
 	return nil

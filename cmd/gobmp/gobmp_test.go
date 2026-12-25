@@ -263,6 +263,10 @@ func newTestFlagSet() *flag.FlagSet {
 	fs.StringVar(&kafkaCA, "kafka-ca", "", "")
 	fs.StringVar(&kafkaClientCert, "kafka-client-cert", "", "")
 	fs.StringVar(&kafkaClientKey, "kafka-client-key", "", "")
+	fs.BoolVar(&enableTLS, "enable-tls", false, "")
+	fs.StringVar(&serverCA, "server-ca", "", "")
+	fs.StringVar(&clientCert, "client-cert", "", "")
+	fs.StringVar(&clientKey, "client-key", "", "")
 	fs.StringVar(&natsSrv, "nats-server", "", "")
 	fs.IntVar(&natsMaxPendingAcks, "nats-max-pending-acks", defaultNATSMaxPendingAcks, "")
 	fs.IntVar(&natsAckTimeoutMs, "nats-ack-timeout-ms", defaultNATSAckTimeoutMs, "")
@@ -792,10 +796,6 @@ func TestToKafkaPublisherConfig(t *testing.T) {
 		KafkaTpRetnTimeMs: 1200,
 		KafkaTopicPrefix:  "prod",
 		SkipTopicCreation: true,
-		KafkaTLS:          true,
-		KafkaCA:           "/etc/gobmp/broker-ca.pem",
-		KafkaClientCert:   " /etc/gobmp/client.pem ",
-		KafkaClientKey:    " /etc/gobmp/client-key.pem ",
 	}
 
 	got := toKafkaPublisherConfig(kafkaConfig)
@@ -805,14 +805,46 @@ func TestToKafkaPublisherConfig(t *testing.T) {
 	if got.TopicRetentionTimeMs != "1200" {
 		t.Errorf("TopicRetentionTimeMs = %q, want %q", got.TopicRetentionTimeMs, "1200")
 	}
-	if got.TopicPrefix != kafkaConfig.KafkaTopicPrefix || !got.SkipTopicCreation || !got.TLS {
+	if got.TopicPrefix != kafkaConfig.KafkaTopicPrefix || !got.SkipTopicCreation {
 		t.Errorf("Kafka publisher options were not copied: %+v", got)
 	}
-	if got.CAFile != kafkaConfig.KafkaCA {
-		t.Errorf("CAFile = %q, want %q", got.CAFile, kafkaConfig.KafkaCA)
+	if got.KafkaTLS != nil {
+		t.Errorf("KafkaTLS = %v, want nil: the resolved TLS configuration is set by main", got.KafkaTLS)
 	}
-	if got.ClientCert != "/etc/gobmp/client.pem" || got.ClientKey != "/etc/gobmp/client-key.pem" {
-		t.Errorf("client paths were not trimmed: cert=%q key=%q", got.ClientCert, got.ClientKey)
+}
+
+func TestApplyConfigOverrides_UnifiedTLS(t *testing.T) {
+	fs := newTestFlagSet()
+	for name, value := range map[string]string{
+		"enable-tls":  "true",
+		"server-ca":   "/etc/gobmp/ca.pem",
+		"client-cert": "/etc/gobmp/client.pem",
+		"client-key":  "/etc/gobmp/client-key.pem",
+	} {
+		if err := fs.Set(name, value); err != nil {
+			t.Fatalf("failed to set flag %s: %v", name, err)
+		}
+	}
+
+	cfg := &config.Config{}
+	if err := applyConfigOverrides(cfg, fs); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !cfg.EnableTLS || cfg.ServerCA != "/etc/gobmp/ca.pem" || cfg.ClientCert != "/etc/gobmp/client.pem" || cfg.ClientKey != "/etc/gobmp/client-key.pem" {
+		t.Errorf("unified TLS flags were not applied: %+v", cfg)
+	}
+	if cfg.KafkaConfig != nil {
+		t.Errorf("KafkaConfig = %+v, want nil: unified flags must not create a Kafka configuration", cfg.KafkaConfig)
+	}
+}
+
+func TestApplyConfigOverrides_UnifiedTLSUnsetKeepsConfigValues(t *testing.T) {
+	cfg := &config.Config{EnableTLS: true, ServerCA: "/etc/gobmp/ca.pem"}
+	if err := applyConfigOverrides(cfg, newTestFlagSet()); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !cfg.EnableTLS || cfg.ServerCA != "/etc/gobmp/ca.pem" {
+		t.Errorf("config file TLS values were changed without flags: %+v", cfg)
 	}
 }
 

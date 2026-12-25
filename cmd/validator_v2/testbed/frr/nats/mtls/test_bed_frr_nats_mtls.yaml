@@ -1,0 +1,122 @@
+networks:
+  gobmp-frr-1:
+    ipam:
+      config:
+        - subnet: 10.1.1.0/24
+
+  frr-1-gi1-bgpinjector-gi0:
+    driver_opts:
+      com.docker.network.container_iface_prefix: frr-1
+      com.docker.network.driver.mtu: 9000
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.2.1.0/24
+          gateway: 10.2.1.254
+    name: frr-1-gi1-bgpinjector-gi0
+
+  # Keep the BGP peering network isolated while giving the host-side
+  # validator a path to bgpinjector's HTTP API through its loopback-published
+  # port.
+  bgpinjector-api: {}
+
+services:
+  nats:
+    # JetStream is required: gobmp publishes to the "goBMP" stream and
+    # validator_v2 consumes from it through a durable consumer.
+    image: nats:2.15.4-alpine
+    container_name: nats
+    hostname: nats
+    # The server requires and verifies client certificates (see
+    # configs/nats-server.conf), so every client is authenticated with mTLS.
+    command:
+      - "--config=/etc/nats/nats-server.conf"
+    ports:
+      - "127.0.0.1:4222:4222"
+    volumes:
+      - ./configs/nats-server.conf:/etc/nats/nats-server.conf:ro
+      - ./certs/ca.crt:/etc/nats/certs/ca.crt:ro
+      - ./certs/server.crt:/etc/nats/certs/server.crt:ro
+      - ./certs/server.key:/etc/nats/certs/server.key:ro
+    networks:
+      gobmp-frr-1:
+        ipv4_address: 10.1.1.4
+
+  gobmp:
+    image: ${GOBMP_IMAGE:-localhost/gobmp:cicd}
+    hostname: gobmp
+    container_name: gobmp
+    command:
+      --v=9
+      --config=/etc/gobmp/config.yaml
+    cap_add:
+      - NET_ADMIN
+    networks:
+      gobmp-frr-1:
+        ipv4_address: 10.1.1.2
+    stdin_open: true
+    tty: true
+    depends_on:
+      - nats
+    volumes:
+      - "/tmp:/tmp"
+      - ./configs/gobmp.yaml:/etc/gobmp/config.yaml:ro
+      - ./certs/ca.crt:/etc/nats/certs/ca.crt:ro
+      - ./certs/client.crt:/etc/nats/certs/client.crt:ro
+      - ./certs/client.key:/etc/nats/certs/client.key:ro
+
+  frr-1:
+    # FRRouting acts as BGP speaker (AS 65001) and BMP server.
+    # bgpd is loaded with the -M bmp module and configured with:
+    #   bmp listener 0.0.0.0 port 57000
+    # gobmp (active mode) dials frr-1:57000 and receives BMP monitoring data.
+    # FRR configuration is shared with the Kafka FRR testbed.
+    image: sbezverk/frr_v8.4.1:cicd
+    container_name: frr-1
+    hostname: frr-1
+    privileged: true
+    stdin_open: true
+    tty: true
+    networks:
+      gobmp-frr-1:
+        ipv4_address: 10.1.1.3
+      frr-1-gi1-bgpinjector-gi0:
+        ipv4_address: 10.2.1.3
+    volumes:
+      - ../../configs/frr-1.conf:/etc/frr/frr.conf:ro
+      - ../../configs/frr-daemons:/etc/frr/daemons:ro
+      - ./certs/ca.crt:/etc/nats/certs/ca.crt:ro
+      - ./certs/client.crt:/etc/nats/certs/client.crt:ro
+      - ./certs/client.key:/etc/nats/certs/client.key:ro
+    depends_on:
+      - gobmp
+
+  bgpinjector:
+    image: ${BGPINJECTOR_IMAGE:-ghcr.io/sbezverk/bgpinjector:0.4.1}
+    container_name: bgpinjector
+    hostname: bgpinjector
+    restart: on-failure
+    ports:
+      - "127.0.0.1:8080:8080"
+    expose:
+      - "8080"
+    command:
+      - "-api-address=0.0.0.0:8080"
+      - "-local-address=10.2.1.5"
+      - "-speaker-address=10.2.1.3:179"
+      - "-router-id=4.4.4.4"
+      - "-local-as=50123"
+      - "-local-route-role=customer"
+      - "-hold-time=30"
+      - "-retry-interval=1s"
+      - "-next-hop-mode=preserve"
+      - "-rate=1"
+      - "-ingress-type=none"
+    cap_add:
+      - NET_ADMIN
+    networks:
+      bgpinjector-api: {}
+      frr-1-gi1-bgpinjector-gi0:
+        ipv4_address: 10.2.1.5
+    depends_on:
+      - frr-1

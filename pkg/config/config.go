@@ -1,13 +1,16 @@
 package config
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"strconv"
+	"strings"
 
+	"github.com/golang/glog"
 	"github.com/sbezverk/gobmp/pkg/pub"
 	"gopkg.in/yaml.v3"
 )
@@ -67,6 +70,9 @@ type KafkaConfig struct {
 	// clusters where the client lacks CreateTopics permission. Pre-create the
 	// required topics before starting gobmp when this is set.
 	SkipTopicCreation bool `yaml:"skip_topic_creation"`
+
+	// Kafka specific TLS configuration keys will be deprecated on Dec 24th, 2027 in favor of unified TLS configuration.
+
 	// KafkaTLS enables TLS on broker connections. Brokers exposing a TLS-only
 	// listener refuse plaintext, so this is required to reach them.
 	KafkaTLS bool `yaml:"kafka_tls"`
@@ -95,6 +101,55 @@ type Config struct {
 	MaxPassiveConnections int      `yaml:"max_passive_connections"`
 	ActiveMode            bool     `yaml:"active_mode"`
 	SpeakersList          []string `yaml:"speakers_list"`
+	// Unified TLS configuration, when provided, will be used for TLS or mTLS to connect to either messaging system (Kafka or NATS)
+	EnableTLS  bool   `yaml:"enable_tls"`
+	ServerCA   string `yaml:"server_ca"`
+	ClientCert string `yaml:"client_cert"`
+	ClientKey  string `yaml:"client_key"`
+}
+
+func (c *Config) TLSConfig() (*tls.Config, error) {
+	ca, cert, key := strings.TrimSpace(c.ServerCA), strings.TrimSpace(c.ClientCert), strings.TrimSpace(c.ClientKey)
+	on := c.EnableTLS
+	var err error
+	check := func(newVal, oldVal, name, semantics string) (string, error) {
+		if newVal != "" && oldVal != "" && newVal != oldVal {
+			return "", fmt.Errorf("conflicting %s values: %q vs %q", name, newVal, oldVal)
+		}
+		if newVal != "" {
+			return newVal, nil
+		}
+		if oldVal != "" {
+			glog.Warningf("Config uses deprecated key %q for %s", name, semantics)
+		}
+		return oldVal, nil
+	}
+	if k := c.KafkaConfig; k != nil && c.PublisherType == PublisherTypeKafka {
+		// merge legacy into unified (unified wins; differing non-empty values are an error)
+		if k.KafkaTLS {
+			glog.Warningf("Config uses deprecated key %q for %s", "--kafka-tls/kafka_tls", "enable TLS")
+		}
+		on = on || k.KafkaTLS
+		ca, err = check(ca, strings.TrimSpace(k.KafkaCA), "--kafka-ca/kafka_ca", "CA")
+		if err != nil {
+			return nil, err
+		}
+		cert, err = check(cert, strings.TrimSpace(k.KafkaClientCert), "--kafka-client-cert/kafka_client_cert", "client certificate")
+		if err != nil {
+			return nil, err
+		}
+		key, err = check(key, strings.TrimSpace(k.KafkaClientKey), "--kafka-client-key/kafka_client_key", "client key")
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !on {
+		if ca != "" || cert != "" || key != "" {
+			return nil, errors.New("TLS settings given but TLS is not enabled")
+		}
+		return nil, nil
+	}
+	return NewTLSConfig(ca, cert, key)
 }
 
 func LoadConfig(path string) (*Config, error) {

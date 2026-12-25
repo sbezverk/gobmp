@@ -4,6 +4,18 @@ Message updates and major project changes should be documented here.
 
 ## [Unreleased]
 
+### 2026-12-25
+
+#### Added
+
+- TLS and mutual TLS for the NATS publisher, and one set of TLS settings for both messaging servers: `--enable-tls`, `--server-ca`, `--client-cert` and `--client-key`, with the YAML keys `enable_tls`, `server_ca`, `client_cert` and `client_key` at the top level of the configuration file. TLS 1.2 is the minimum, and the server certificate and host name are always verified. An empty `server_ca` uses the host trust store, and a client certificate and key must be given together
+
+#### Changed
+
+- The Kafka only settings `--kafka-tls`, `--kafka-ca`, `--kafka-client-cert`, `--kafka-client-key` and the YAML keys `kafka_tls`, `kafka_ca`, `kafka_client_cert`, `kafka_client_key` are deprecated, to be removed on Dec 24th, 2027. They keep working for the Kafka publisher and log a deprecation warning. When a deprecated setting and its replacement are both given with different values, goBMP exits with a "conflicting" error. The deprecated settings are ignored when the NATS publisher is used
+- A CA file, client certificate or client key given without TLS enabled is now an error at startup. Before, `kafka_ca` without `kafka_tls` was silently ignored. Remove the unused setting or enable TLS
+- The `kafka` package no longer provides `NewTLSConfig`, and its `Config` carries a ready `*tls.Config` in `KafkaTLS` instead of the TLS file paths. Use `config.NewTLSConfig` from `pkg/config`
+
 ### 2026-12-24
 
 #### Added

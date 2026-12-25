@@ -1,6 +1,7 @@
 package nats
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"sync"
@@ -86,6 +87,8 @@ type Config struct {
 	// by Stop, as when the reconnect attempts run out; every later publish
 	// fails. nil only logs it.
 	OnConnectionLost func()
+	// natsTLS carries the TLS configuration for NATS connections.
+	NatsTLS *tls.Config
 }
 
 // withDefaults returns c with zero fields set to their defaults, or an
@@ -395,8 +398,11 @@ func NewPublisherWithConfig(cfg *Config) (pub.Publisher, error) {
 		return nil, err
 	}
 	glog.Infof("Initializing NATS producer client (max pending acks %d, ack timeout %s)", c.MaxPendingAcks, c.AckTimeout)
-
-	nc, err := nats.Connect(c.ServerAddress, connectOptions()...)
+	opts := connectOptions()
+	if c.NatsTLS != nil {
+		opts = append(opts, nats.Secure(c.NatsTLS))
+	}
+	nc, err := nats.Connect(c.ServerAddress, opts...)
 	if err != nil {
 		return nil, err
 	}
