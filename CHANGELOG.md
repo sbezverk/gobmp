@@ -4,6 +4,29 @@ Message updates and major project changes should be documented here.
 
 ## [Unreleased]
 
+### 2026-12-25
+
+#### Added
+
+- TLS and mutual TLS for the NATS publisher, and one set of TLS settings for both messaging servers: `--enable-tls`, `--server-ca`, `--client-cert` and `--client-key`, with the YAML keys `enable_tls`, `server_ca`, `client_cert` and `client_key` at the top level of the configuration file. TLS 1.2 is the minimum, and the server certificate and host name are always verified. An empty `server_ca` uses the host trust store, and a client certificate and key must be given together
+
+#### Changed
+
+- The Kafka only settings `--kafka-tls`, `--kafka-ca`, `--kafka-client-cert`, `--kafka-client-key` and the YAML keys `kafka_tls`, `kafka_ca`, `kafka_client_cert`, `kafka_client_key` are deprecated, to be removed on Dec 24th, 2027. They keep working for the Kafka publisher and log a deprecation warning. When a deprecated setting and its replacement are both given with different values, goBMP exits with a "conflicting" error. The deprecated settings are ignored when the NATS publisher is used
+- A CA file, client certificate or client key given without TLS enabled is now an error at startup. Before, `kafka_ca` without `kafka_tls` was silently ignored. Remove the unused setting or enable TLS
+- The `kafka` package no longer provides `NewTLSConfig`, and its `Config` carries a ready `*tls.Config` in `KafkaTLS` instead of the TLS file paths. Use `config.NewTLSConfig` from `pkg/config`
+
+### 2026-12-24
+
+#### Added
+
+- `validator_v2` can consume messages from NATS JetStream as well as Kafka. Use `--nats-srv=<nats://host:port>` instead of `--kafka-srv`; exactly one of the two must be set. The tool reads the `goBMP` stream with a per-run durable consumer, and `observe.topic` is the NATS subject, for example `gobmp.parsed.unicast_prefix_v4`. The exported `NATSgoBMPStreamName` constant in `pkg/nats` names the stream
+- Integration test beds and CI jobs for FRR with Kafka without TLS and with NATS without TLS, next to the existing Kafka mTLS one. The FRR test beds now live under `cmd/validator_v2/testbed/frr/<kafka|nats>/<mtls|no_tls>`, and the integration jobs run in two waves of at most four jobs
+
+#### Changed
+
+- `validator_v2` TLS flags are no longer Kafka specific, as they apply to whichever messaging server is used. `--kafka-tls`, `--kafka-ca`, `--kafka-client-cert` and `--kafka-client-key` are now `--enable-tls`, `--server-ca`, `--client-cert` and `--client-key`. The `gobmp` flags and configuration keys are unchanged. TLS for the NATS consumer requires a `tls://` server URL; `gobmp` does not yet publish to NATS over TLS
+
 ### 2026-12-23
 
 #### Added
@@ -13,6 +36,12 @@ Message updates and major project changes should be documented here.
 #### Changed
 
 - A malformed or repeated ELCv3 or NNHN, and an ELCv3 on a route whose address family has no embedded labels, is removed from `characteristics` and counted in `discarded_characteristics`. If nothing is left, `nhc` is omitted and `nhc_empty` is set. `nhc_attr` still has the received octets
+
+### 2026-12-16
+
+#### Fixed
+
+- Statistics Report messages left out a scalar counter that the router sent as 0 (for example `ads_rib_in`, `local_rib`), so it looked like a counter that was not sent (RFC 9972 §5). A counter in the report is now published even when it is 0, and a counter not in the report stays absent. No new JSON keys, and the Go `Stats` type is unchanged
 
 ### 2026-12-11
 

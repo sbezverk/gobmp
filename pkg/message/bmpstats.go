@@ -9,6 +9,62 @@ import (
 	"github.com/sbezverk/gobmp/pkg/bmp"
 )
 
+// statsScalarKeys lists each scalar stat type with its JSON key in Stats.
+// Types must stay below 64 because zeroCounters is a uint64 bitmask.
+var statsScalarKeys = []struct {
+	typ uint16
+	key string
+}{
+	{0, "prefixes_rejected_inbound"}, {1, "duplicate_prefix"}, {2, "duplicate_withdraws"},
+	{3, "invalidated_due_cluster"}, {4, "invalidated_due_aspath"},
+	{5, "invalidated_due_originator_id"}, {6, "invalidated_due_asconfed"},
+	{7, "ads_rib_in"}, {8, "local_rib"}, {11, "updates_as_withdraw"},
+	{12, "prefixes_as_withdraw"}, {13, "duplicate_updates"},
+	{14, "pre_policy_adj_rib_out"}, {15, "post_policy_adj_rib_out"},
+	{18, "pre_policy_adj_rib_in"}, {20, "post_policy_adj_rib_in"},
+	{29, "post_policy_adj_rib_in_threshold_left"}, {31, "license_threshold_left"},
+	{33, "pre_policy_adj_rib_in_aspath_too_long"}, {39, "pre_policy_adj_rib_out_aspath_too_long"},
+}
+
+// zeroCounters has bit N set when the report's last valid TLV of scalar stat
+// type N carried 0.
+type zeroCounters uint64
+
+// record notes the value of a valid scalar TLV. The last TLV of a type wins,
+// as it does for the Stats field.
+func (z *zeroCounters) record(typ uint16, v uint64) {
+	if v == 0 {
+		*z |= 1 << typ
+		return
+	}
+	*z &^= 1 << typ
+}
+
+// statsReport is the published form of Stats. It carries the zero counters
+// outside Stats, so the exported type keeps its fields.
+type statsReport struct {
+	Stats
+	zeros zeroCounters
+}
+
+// MarshalJSON adds the counters sent as 0, which omitempty drops from Stats.
+// RFC 9972 Section 5: some stats are sent only when a feature is enabled, so a
+// 0 is a value and a missing key means "not sent".
+func (r statsReport) MarshalJSON() ([]byte, error) {
+	b, err := json.Marshal(r.Stats)
+	if err != nil || r.zeros == 0 {
+		return b, err
+	}
+	for _, sk := range statsScalarKeys {
+		if r.zeros&(1<<sk.typ) != 0 {
+			// peer_type has no omitempty, so the object is never "{}" and a
+			// comma is always valid in place of the closing brace.
+			b = fmt.Appendf(b[:len(b)-1], `,%q:0}`, sk.key)
+		}
+	}
+	return b, nil
+}
+
 // parseAFISAFIStat parses AFI/SAFI structured TLV (types 9, 10, 16, 17; RFC 9972 types 19, 21-23, 26-28, 30, 32, 34-38, 40-43)
 // Format: 2-byte AFI + 1-byte SAFI + 8-byte Gauge64 (RFC 7854 Section 4.8, RFC 8671 Section 6.2, RFC 9972 Section 3.1)
 // RFC 9972 Section 3.1 requires Stat Len 11 for its per-AFI/SAFI types; types 9,
@@ -53,6 +109,7 @@ func (p *producer) produceStatsMessage(msg bmp.Message) {
 	}
 	m.RemoteIP = msg.PeerHeader.GetPeerAddrString()
 	m.RemoteBGPID = msg.PeerHeader.GetPeerBGPIDString()
+	var zeros zeroCounters
 	for _, tlv := range StatsMsg.StatsTLV {
 		switch tlv.InformationType {
 		case 0, 1, 2, 3, 4, 5, 6, 11, 12, 13:
@@ -61,6 +118,7 @@ func (p *producer) produceStatsMessage(msg bmp.Message) {
 				continue
 			}
 			v := binary.BigEndian.Uint32(tlv.Information)
+			zeros.record(tlv.InformationType, uint64(v))
 			switch tlv.InformationType {
 			case 0:
 				m.PrefixesRejectedInbound = v
@@ -89,6 +147,7 @@ func (p *producer) produceStatsMessage(msg bmp.Message) {
 				continue
 			}
 			v := binary.BigEndian.Uint64(tlv.Information)
+			zeros.record(tlv.InformationType, v)
 			switch tlv.InformationType {
 			case 7:
 				m.AdjRIBsIn = v
@@ -134,6 +193,7 @@ func (p *producer) produceStatsMessage(msg bmp.Message) {
 				continue
 			}
 			v := binary.BigEndian.Uint64(tlv.Information)
+			zeros.record(tlv.InformationType, v)
 			switch tlv.InformationType {
 			case 18:
 				m.PrePolicyAdjRIBIn = v
@@ -196,7 +256,7 @@ func (p *producer) produceStatsMessage(msg bmp.Message) {
 			glog.Warningf("unprocessed stats type:%v", tlv.InformationType)
 		}
 	}
-	if err := p.marshalAndPublish(&m, bmp.StatsReportMsg, []byte(m.RouterHash)); err != nil {
+	if err := p.marshalAndPublish(&statsReport{Stats: m, zeros: zeros}, bmp.StatsReportMsg, []byte(m.RouterHash)); err != nil {
 		glog.Errorf("failed to process peer Stats Report message with error: %+v", err)
 		return
 	}
