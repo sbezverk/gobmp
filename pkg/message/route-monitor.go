@@ -178,6 +178,11 @@ func copyUpdate(update *bgp.Update) *bgp.Update {
 				bgpID := *update.BaseAttributes.NHC.BGPID
 				nhc.BGPID = &bgpID
 			}
+			if update.BaseAttributes.NHC.NNHN != nil {
+				nnhn := *update.BaseAttributes.NHC.NNHN
+				nnhn.NextNextHopBGPIDs = append([]string(nil), nnhn.NextNextHopBGPIDs...)
+				nhc.NNHN = &nnhn
+			}
 			attributes.NHC = &nhc
 		}
 		copied.BaseAttributes = &attributes
@@ -263,15 +268,44 @@ func validateNHC(update *bgp.Update, afi uint16, safi uint8, nextHop []byte, ph 
 	}
 	nhc := update.BaseAttributes.NHC
 	if nhc.SemanticallyMatchesNextHop(afi, safi, nextHop, peerBGPID, peerAS) {
+		validateELCv3(update, afi, safi)
 		return
 	}
 	if !authoritativePeer && nhc.BGPID != nil && nhc.SemanticallyMatchesNextHop(afi, safi, nextHop, net.ParseIP(nhc.BGPID.Identifier), nhc.BGPID.AS) {
 		update.BaseAttributes.NHCUnverified = true
+		validateELCv3(update, afi, safi)
 		return
 	}
 	update.BaseAttributes.NHC = nil
 	update.BaseAttributes.NHCDiscarded = true
 	glog.Warningf("discarded NHC attribute whose embedded next hop did not semantically match AFI %d SAFI %d route next hop", afi, safi)
+}
+
+// validateELCv3 discards an ELCv3 characteristic received with an unlabeled
+// route (draft-ietf-idr-elc Section 2.3).
+func validateELCv3(update *bgp.Update, afi uint16, safi uint8) {
+	nhc := update.BaseAttributes.NHC
+	if !nhc.ELCv3 || hasEmbeddedLabels(afi, safi) {
+		return
+	}
+	glog.Warningf("discarded ELCv3 characteristic received with unlabeled AFI %d SAFI %d route", afi, safi)
+	if !nhc.DiscardELCv3() {
+		update.BaseAttributes.NHC = nil
+		update.BaseAttributes.NHCEmpty = true
+		update.BaseAttributes.NHCUnverified = false
+	}
+}
+
+// hasEmbeddedLabels reports whether afi/safi is a labeled address family, one
+// whose NLRI has embedded labels (RFC 9012 Section 3.5).
+func hasEmbeddedLabels(afi uint16, safi uint8) bool {
+	switch afi {
+	case 1, 2:
+		return safi == 4 || safi == 128
+	case 25:
+		return safi == 70
+	}
+	return false
 }
 
 func (p *producer) marshalAndPublish(msg interface{}, msgType int, hash []byte) error {
