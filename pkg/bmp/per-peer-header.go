@@ -321,6 +321,9 @@ type PeerIdentity struct {
 	IsLocRIB       bool
 	LocalRouteRole *bgp.BGPRole
 	PeerRouteRole  *bgp.BGPRole
+	// Local autonomous system number of a bmp speaker, it is extracted from
+	// Peer Up BGP Open SENT message.
+	LocalASN uint32
 }
 
 func (p PeerIdentity) String() string {
@@ -334,7 +337,7 @@ func (p PeerIdentity) String() string {
 	return "SpeakerIP: " + p.SpeakerIP + ", SpeakerHash: " + p.SpeakerHash +
 		", RouterIP: " + p.RouterIP + ", RouterHash: " + p.RouterHash +
 		", PeerIP: " + p.PeerIP + ", PeerHash: " + p.PeerHash +
-		", IsLocRIB: " + strconv.FormatBool(p.IsLocRIB) + func() string {
+		", IsLocRIB: " + strconv.FormatBool(p.IsLocRIB) + ", LocalASN: " + strconv.FormatUint(uint64(p.LocalASN), 10) + func() string {
 		if rolesStr != "" {
 			return ", " + rolesStr
 		}
@@ -363,6 +366,7 @@ func (p PeerIdentity) IsEqual(other PeerIdentity) bool {
 		p.PeerIP == other.PeerIP &&
 		p.PeerHash == other.PeerHash &&
 		p.IsLocRIB == other.IsLocRIB &&
+		p.LocalASN == other.LocalASN &&
 		lroles &&
 		proles
 }
@@ -430,6 +434,9 @@ func IdentityFromPeerUp(msg Message) PeerIdentity {
 				}
 			}
 		}
+	}
+	if peerUp.SentOpen != nil {
+		id.LocalASN = peerUp.SentOpen.LocalASN()
 	}
 	if ph.PeerType == PeerType3 {
 		id.SpeakerIP = msg.SpeakerIP

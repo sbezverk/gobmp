@@ -62,12 +62,12 @@ func TestValidateTLSParams(t *testing.T) {
 		{
 			name:       "client certificate without TLS",
 			clientCert: clientCertFile,
-			wantErr:    "client certificate or key specified but TLS is not enabled",
+			wantErr:    "messaging server client's certificate or key specified but TLS is not enabled",
 		},
 		{
 			name:      "client key without TLS",
 			clientKey: clientKeyFile,
-			wantErr:   "client certificate or key specified but TLS is not enabled",
+			wantErr:   "messaging server client's certificate or key specified but TLS is not enabled",
 		},
 		{
 			name:       "client certificate without key",
@@ -102,18 +102,18 @@ func TestValidateTLSParams(t *testing.T) {
 			got, err := validateTLSParams()
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("validateTLSParams() error = %v, want error containing %q", err, tt.wantErr)
+					t.Fatalf("validateParams() error = %v, want error containing %q", err, tt.wantErr)
 				}
 				if got != nil {
-					t.Fatalf("validateTLSParams() config = %v, want nil on error", got)
+					t.Fatalf("validateParams() config = %v, want nil on error", got)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("validateTLSParams() error = %v", err)
+				t.Fatalf("validateParams() error = %v", err)
 			}
 			if (got != nil) != tt.wantTLS {
-				t.Fatalf("validateTLSParams() config = %v, want TLS enabled %t", got, tt.wantTLS)
+				t.Fatalf("validateParams() config = %v, want TLS enabled %t", got, tt.wantTLS)
 			}
 			if got == nil {
 				return
@@ -164,7 +164,7 @@ func TestCreateKafkaConsumer(t *testing.T) {
 			name:    "invalid TLS parameters",
 			enabled: true,
 			ca:      filepath.Join(t.TempDir(), "missing-ca.pem"),
-			wantErr: "TLS validation failed: failed to create Kafka TLS config",
+			wantErr: "TLS validation failed: failed to create a messaging server TLS config",
 		},
 		{
 			name:       "consumer creation error",
@@ -193,10 +193,13 @@ func TestCreateKafkaConsumer(t *testing.T) {
 				if !strings.HasPrefix(group, "gobmp_validator_group_") {
 					t.Errorf("consumer group = %q, want gobmp_validator_group_ prefix", group)
 				}
-				return nil, tt.factoryErr
+				if tt.factoryErr != nil {
+					return nil, tt.factoryErr
+				}
+				return &fakeKafkaConsumer{topics: []kafka_consumer.TopicDescr{{Name: "gobmp.parsed.unicast_prefix_v4", BatchChannel: make(chan []kafka_consumer.Message)}}}, nil
 			}
 
-			_, err := createKafkaConsumer(context.Background(), "kafka:9094", "gobmp.parsed.unicast_prefix_v4", factory)
+			consumer, err := createKafkaConsumer(context.Background(), "kafka:9094", "gobmp.parsed.unicast_prefix_v4", factory)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("createKafkaConsumer() error = %v, want error containing %q", err, tt.wantErr)
@@ -211,6 +214,9 @@ func TestCreateKafkaConsumer(t *testing.T) {
 			}
 			if !factoryCalled {
 				t.Fatal("consumer factory was not called")
+			}
+			if consumer == nil || consumer.Name() != "kafka" {
+				t.Fatalf("createKafkaConsumer() = %v, want kafka consumer", consumer)
 			}
 			if gotOptions != tt.wantOpts {
 				t.Fatalf("consumer factory received %d options, want %d", gotOptions, tt.wantOpts)
@@ -230,11 +236,11 @@ func TestCreateKafkaConsumer(t *testing.T) {
 
 func setTLSParamsForTest(t *testing.T, enabled bool, caFile, clientCertFile, clientKeyFile string) {
 	t.Helper()
-	oldTLS, oldCA, oldCert, oldKey := kafkaTLS, kafkaCA, kafkaClientCert, kafkaClientKey
+	oldTLS, oldCA, oldCert, oldKey := enableTLS, serverCA, clientCert, clientKey
 	t.Cleanup(func() {
-		kafkaTLS, kafkaCA, kafkaClientCert, kafkaClientKey = oldTLS, oldCA, oldCert, oldKey
+		enableTLS, serverCA, clientCert, clientKey = oldTLS, oldCA, oldCert, oldKey
 	})
-	kafkaTLS, kafkaCA, kafkaClientCert, kafkaClientKey = enabled, caFile, clientCertFile, clientKeyFile
+	enableTLS, serverCA, clientCert, clientKey = enabled, caFile, clientCertFile, clientKeyFile
 }
 
 func createTLSParamsTestFiles(t *testing.T) (caFile, clientCertFile, clientKeyFile string) {
@@ -276,4 +282,27 @@ func writeTLSParamsTestFile(t *testing.T, name string, data []byte) string {
 		t.Fatalf("write test file %q: %v", path, err)
 	}
 	return path
+}
+
+type fakeKafkaConsumer struct {
+	kafka_consumer.KafkaConsumer
+	topics []kafka_consumer.TopicDescr
+}
+
+func (f *fakeKafkaConsumer) Start() {}
+
+func (f *fakeKafkaConsumer) Stop() {}
+
+func (f *fakeKafkaConsumer) GetTopics() []kafka_consumer.TopicDescr { return f.topics }
+
+func TestCreateKafkaConsumerNoTopics(t *testing.T) {
+	setTLSParamsForTest(t, false, "", "", "")
+
+	factory := func(context.Context, string, string, *kafka_consumer.KafkaConsumerConfig, ...kafka_consumer.KafkaConsumerOption) (kafka_consumer.KafkaConsumer, error) {
+		return &fakeKafkaConsumer{}, nil
+	}
+	_, err := createKafkaConsumer(context.Background(), "kafka:9092", "topic", factory)
+	if err == nil || !strings.Contains(err.Error(), "no topics found") {
+		t.Fatalf("createKafkaConsumer() error = %v, want no topics error", err)
+	}
 }

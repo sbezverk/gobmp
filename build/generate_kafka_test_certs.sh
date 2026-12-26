@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cert_dir=./cmd/validator_v2/testbed/frr/certs
+cert_dir=./cmd/validator_v2/testbed/frr/kafka/mtls/certs
 mkdir -p "$cert_dir"
 chmod 0755 "$cert_dir"
 

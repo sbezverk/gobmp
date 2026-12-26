@@ -27,12 +27,16 @@ const (
 
 // NHC represents a decoded Next Hop Dependent Characteristics path attribute.
 type NHC struct {
-	AFI                      uint16              `json:"afi"`
-	SAFI                     uint8               `json:"safi"`
-	NextHop                  []byte              `json:"next_hop"`
-	Characteristics          []NHCCharacteristic `json:"characteristics"`
-	BGPID                    *NHCBGPID           `json:"bgp_id,omitempty"`
-	DiscardedCharacteristics uint16              `json:"discarded_characteristics,omitempty"`
+	AFI             uint16              `json:"afi"`
+	SAFI            uint8               `json:"safi"`
+	NextHop         []byte              `json:"next_hop"`
+	Characteristics []NHCCharacteristic `json:"characteristics"`
+	// ELCv3 reports a usable Entropy Label Characteristic (draft-ietf-idr-elc).
+	ELCv3 bool `json:"elcv3,omitempty"`
+	// NNHN contains the decoded Next-Next Hop Nodes characteristic.
+	NNHN                     *NHCNNHN  `json:"nnhn,omitempty"`
+	BGPID                    *NHCBGPID `json:"bgp_id,omitempty"`
+	DiscardedCharacteristics uint16    `json:"discarded_characteristics,omitempty"`
 }
 
 // NHCCharacteristic represents one characteristic TLV within an NHC attribute.
@@ -46,6 +50,34 @@ type NHCCharacteristic struct {
 type NHCBGPID struct {
 	Identifier string `json:"identifier"`
 	AS         uint32 `json:"as"`
+}
+
+// NHCNNHN contains the BGP Identifiers carried by a Next-Next Hop Nodes
+// characteristic (draft-ietf-idr-next-next-hop-nodes).
+type NHCNNHN struct {
+	NextHopBGPID      string   `json:"next_hop_bgp_id"`
+	NextNextHopBGPIDs []string `json:"next_next_hop_bgp_ids"`
+}
+
+// unmarshalNHCNNHN decodes an NNHN characteristic value. It returns nil when
+// the length is less than 8 or is not a multiple of 4. The order of the
+// Next-next-hop BGP IDs is kept and only the first of any duplicates is used
+// (draft-ietf-idr-next-next-hop-nodes Section 2.4).
+func unmarshalNHCNNHN(b []byte) *NHCNNHN {
+	if len(b) < 8 || len(b)%4 != 0 {
+		return nil
+	}
+	nnhn := &NHCNNHN{NextHopBGPID: net.IP(b[:4]).String()}
+	seen := make(map[uint32]struct{}, len(b)/4-1)
+	for p := 4; p < len(b); p += 4 {
+		id := binary.BigEndian.Uint32(b[p : p+4])
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		nnhn.NextNextHopBGPIDs = append(nnhn.NextNextHopBGPIDs, net.IP(b[p:p+4]).String())
+	}
+	return nnhn
 }
 
 // UnmarshalNHC decodes an NHC path attribute value.
@@ -62,7 +94,7 @@ func UnmarshalNHC(b []byte) (*NHC, error) {
 		SAFI:    b[2],
 		NextHop: append([]byte(nil), b[4:4+nextHopLength]...),
 	}
-	bgpIDSeen := false
+	elcSeen, nnhnSeen, bgpIDSeen := false, false, false
 	for p := 4 + nextHopLength; p < len(b); {
 		if len(b)-p < 4 {
 			return nil, fmt.Errorf("NHC characteristic header truncated at offset %d: need 4 bytes, have %d", p, len(b)-p)
@@ -75,7 +107,35 @@ func UnmarshalNHC(b []byte) (*NHC, error) {
 		}
 		value := b[p : p+int(length)]
 		p += int(length)
-		if code == NHCCharacteristicBGPID {
+		switch code {
+		case NHCCharacteristicELCv3:
+			// draft-ietf-idr-elc Section 2.4: disregard a non-zero length and
+			// every instance after the first.
+			if elcSeen {
+				nhc.DiscardedCharacteristics++
+				continue
+			}
+			elcSeen = true
+			if len(value) != 0 {
+				nhc.DiscardedCharacteristics++
+				continue
+			}
+			nhc.ELCv3 = true
+		case NHCCharacteristicNNHN:
+			// draft-ietf-idr-next-next-hop-nodes Section 2.4: discard a
+			// malformed NNHN and every instance after the first.
+			if nnhnSeen {
+				nhc.DiscardedCharacteristics++
+				continue
+			}
+			nnhnSeen = true
+			nnhn := unmarshalNHCNNHN(value)
+			if nnhn == nil {
+				nhc.DiscardedCharacteristics++
+				continue
+			}
+			nhc.NNHN = nnhn
+		case NHCCharacteristicBGPID:
 			if bgpIDSeen {
 				nhc.DiscardedCharacteristics++
 				continue
@@ -104,6 +164,25 @@ func UnmarshalNHC(b []byte) (*NHC, error) {
 		return nil, errNHCNoUsableCharacteristics
 	}
 	return nhc, nil
+}
+
+// DiscardELCv3 removes the ELCv3 characteristic, for use when it was received
+// with an unlabeled route (draft-ietf-idr-elc Section 2.3). It reports whether
+// any characteristic remains.
+func (n *NHC) DiscardELCv3() bool {
+	if n.ELCv3 {
+		n.ELCv3 = false
+		kept := make([]NHCCharacteristic, 0, len(n.Characteristics))
+		for _, characteristic := range n.Characteristics {
+			if characteristic.Code == NHCCharacteristicELCv3 {
+				n.DiscardedCharacteristics++
+				continue
+			}
+			kept = append(kept, characteristic)
+		}
+		n.Characteristics = kept
+	}
+	return len(n.Characteristics) != 0
 }
 
 // SemanticallyMatchesNextHop reports whether the NHC and route next hops match.

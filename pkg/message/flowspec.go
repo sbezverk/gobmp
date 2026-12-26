@@ -46,6 +46,7 @@ func (p *producer) buildFlowspecMessage(operation string, nlri bgp.MPNLRI, ph *b
 		RouterIP:       ph.Identity.RouterIP,
 		PeerType:       uint8(ph.PeerType),
 		PeerASN:        ph.PeerAS,
+		LocalASN:       ph.Identity.LocalASN,
 		Timestamp:      ph.GetPeerTimestamp(),
 		BaseAttributes: update.BaseAttributes,
 	}

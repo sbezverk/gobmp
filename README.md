@@ -159,59 +159,98 @@ kubectl get pods -l app=gobmp
   --split-af=true
 ```
 
-### Kafka Publishing over TLS
-Brokers that terminate TLS on a dedicated listener (commonly `:9094`) refuse
-plaintext connections, so `--kafka-tls` is required to reach them:
+### Publishing over TLS and Mutual TLS (Kafka and NATS)
+TLS is configured once and applies to whichever messaging server goBMP publishes
+to, Kafka or NATS, using the same four settings:
+
+| CLI flag | YAML key | Description |
+|---|---|---|
+| `--enable-tls` | `enable_tls` | Connect to the messaging server over TLS. |
+| `--server-ca` | `server_ca` | PEM CA bundle used to verify the server certificate. Empty uses the host trust store. |
+| `--client-cert` | `client_cert` | PEM client certificate chain, for mutual TLS. |
+| `--client-key` | `client_key` | Private key matching the client certificate, for mutual TLS. |
+
+Brokers that terminate TLS on a dedicated listener (commonly `:9094` for Kafka)
+refuse plaintext connections, so `--enable-tls` is required to reach them:
 ```bash
 ./bin/gobmp --source-port=5000 \
   --kafka-server=kafka.example.com:9094 \
-  --kafka-tls \
-  --kafka-ca=/etc/pki/tls/certs/example-root-ca.pem \
+  --enable-tls \
+  --server-ca=/etc/pki/tls/certs/example-root-ca.pem \
   --split-af=true
 ```
-`--kafka-ca` is optional. Omit it when the broker certificate chains to a CA
+`--server-ca` is optional. Omit it when the server certificate chains to a CA
 already in the host trust store:
 ```bash
-./bin/gobmp --source-port=5000 --kafka-server=kafka.example.com:9094 --kafka-tls
+./bin/gobmp --source-port=5000 --kafka-server=kafka.example.com:9094 --enable-tls
 ```
 
-### Kafka Mutual TLS (mTLS)
-Mutual TLS adds a client identity check to TLS: goBMP verifies the broker
-certificate, and the broker verifies goBMP's client certificate. Supply both
-the client certificate chain and its matching private key, and keep
-`--kafka-tls` enabled:
+For NATS, the server URL may use the `nats://` or `tls://` scheme; TLS is applied
+when `--enable-tls` is set:
+```bash
+./bin/gobmp --source-port=5000 \
+  --nats-server=tls://nats.example.com:4222 \
+  --enable-tls \
+  --server-ca=/etc/pki/tls/certs/example-root-ca.pem
+```
+
+#### Mutual TLS (mTLS)
+Mutual TLS adds a client identity check: goBMP verifies the server certificate,
+and the server verifies goBMP's client certificate. Supply both the client
+certificate chain and its matching private key, and keep `--enable-tls` set:
 
 ```bash
 ./bin/gobmp --source-port=5000 \
   --kafka-server=kafka.example.com:9094 \
-  --kafka-tls \
-  --kafka-ca=/etc/gobmp/certs/kafka-broker-ca.pem \
-  --kafka-client-cert=/etc/gobmp/certs/gobmp-client-chain.pem \
-  --kafka-client-key=/etc/gobmp/secrets/gobmp-client-key.pem
+  --enable-tls \
+  --server-ca=/etc/gobmp/certs/kafka-broker-ca.pem \
+  --client-cert=/etc/gobmp/certs/gobmp-client-chain.pem \
+  --client-key=/etc/gobmp/secrets/gobmp-client-key.pem
 ```
 
-The broker CA (`--kafka-ca`) verifies the broker to goBMP. The client
-certificate and key identify goBMP to the broker; the broker must trust the CA
-that issued that client certificate. These are separate trust settings. The
-broker listener must be configured to request or require client certificates.
+The server CA (`--server-ca`) verifies the server to goBMP. The client
+certificate and key identify goBMP to the server; the server must trust the CA
+that issued that client certificate. These are separate trust settings, and the
+server listener must be configured to request or require client certificates.
 Kafka ACLs may also need to grant the certificate's identity permission to
 create topics and publish messages; a valid TLS handshake alone does not grant
 topic access.
 
-For a YAML deployment, configure the same paths under `kafka_config`:
+The same settings in a YAML deployment, at the top level of the file:
 
 ```yaml
+enable_tls: true
+server_ca: "/etc/gobmp/certs/kafka-broker-ca.pem"
+client_cert: "/etc/gobmp/certs/gobmp-client-chain.pem"
+client_key: "/etc/gobmp/secrets/gobmp-client-key.pem"
 kafka_config:
   kafka_srv: "kafka.example.com:9094"
-  kafka_tls: true
-  kafka_ca: "/etc/gobmp/certs/kafka-broker-ca.pem"
-  kafka_client_cert: "/etc/gobmp/certs/gobmp-client-chain.pem"
-  kafka_client_key: "/etc/gobmp/secrets/gobmp-client-key.pem"
 ```
 
-The client certificate and key must be provided together. If both are omitted,
-goBMP uses server-authenticated TLS as before. If `kafka_ca` is omitted, the
-host trust store is used to verify the broker.
+Rules enforced at startup, before any connection is attempted:
+- `--server-ca`, `--client-cert` or `--client-key` without `--enable-tls` is an error.
+- The client certificate and key must be provided together. If both are omitted,
+  goBMP uses server-authenticated TLS.
+- A CA file that is unreadable or holds no certificate is rejected.
+- The negotiated protocol floor is TLS 1.2, and server certificate and hostname
+  verification are always enabled.
+
+**Deprecated Kafka-only settings.** `--kafka-tls`, `--kafka-ca`,
+`--kafka-client-cert`, `--kafka-client-key` and the YAML keys `kafka_tls`,
+`kafka_ca`, `kafka_client_cert`, `kafka_client_key` under `kafka_config` still
+work for the Kafka publisher, log a deprecation warning, and will be removed on
+Dec 24th, 2027. They map to the settings above:
+
+| Deprecated | Replacement |
+|---|---|
+| `--kafka-tls` / `kafka_tls` | `--enable-tls` / `enable_tls` |
+| `--kafka-ca` / `kafka_ca` | `--server-ca` / `server_ca` |
+| `--kafka-client-cert` / `kafka_client_cert` | `--client-cert` / `client_cert` |
+| `--kafka-client-key` / `kafka_client_key` | `--client-key` / `client_key` |
+
+If a deprecated setting and its replacement are both given with different
+values, goBMP exits with a "conflicting" error. They are ignored when the NATS
+publisher is used.
 
 **Protect the private key.** Store it in your deployment's secret manager or
 mount it from a protected secret volume. Restrict file access to the goBMP
@@ -227,6 +266,9 @@ certificate expiry.
 ./bin/gobmp --source-port=5000 \
   --nats-server=nats://nats.example.com:4222
 ```
+
+To publish over TLS or mutual TLS, add `--enable-tls` and the related settings, see
+[Publishing over TLS](#publishing-over-tls-and-mutual-tls-kafka-and-nats).
 
 Read the messages with a JetStream consumer on the `goBMP` stream. A core NATS
 subscription on `gobmp.>` receives them as fast as goBMP publishes; if it falls
@@ -278,14 +320,14 @@ kafka_config:
   admin_id: "collector-01"
 ```
 
-**Kafka over TLS (`config.yaml`):**
+**TLS for Kafka or NATS (`config.yaml`):**
 ```yaml
 bmp_listen_port: 5000
+enable_tls: true
+# Optional. Omit to verify against the host trust store.
+server_ca: "/etc/pki/tls/certs/example-root-ca.pem"
 kafka_config:
   kafka_srv: "kafka.example.com:9094"
-  kafka_tls: true
-  # Optional. Omit to verify against the host trust store.
-  kafka_ca: "/etc/pki/tls/certs/example-root-ca.pem"
 ```
 
 **NATS example:**
@@ -310,13 +352,19 @@ performance_port: 56767      # pprof port; any value > 0 enables collection
 # BGP address-family handling
 split_af: true               # true = separate v4/v6 topics (default: true)
 
+# TLS for the messaging server, Kafka or NATS (see "Publishing over TLS")
+enable_tls: false            # true = connect to the messaging server over TLS
+server_ca: ""                # PEM CA bundle; empty = host trust store
+client_cert: ""              # PEM client certificate chain, for mutual TLS
+client_key: ""               # client private key, for mutual TLS
+
 # Kafka publisher (mutually exclusive with nats_config)
 kafka_config:
   kafka_srv: "host:port"     # required to activate Kafka publisher
   kafka_tp_retn_time_ms: 900000
   kafka_topic_prefix: ""     # optional topic name prefix
-  kafka_tls: false           # true = connect to the broker over TLS
-  kafka_ca: ""               # PEM CA bundle; empty = host trust store
+  # Deprecated, use enable_tls, server_ca, client_cert and client_key above:
+  # kafka_tls, kafka_ca, kafka_client_cert, kafka_client_key
   bmp_raw: false             # OpenBMP RAW mode
   admin_id: ""               # defaults to OS hostname
 
@@ -414,51 +462,59 @@ Full path and filename for storing processed messages when `--dump=file` is used
 Kafka broker address for publishing BMP messages. When specified, goBMP publishes parsed messages to topic-specific Kafka topics. Example: `--kafka-server=kafka.example.com:9092`
 
 ```
---kafka-tls
+--enable-tls
 ```
 **Default:** false (plaintext)
 
-Connect to the Kafka broker over TLS. Required for brokers that expose a
-TLS-only listener, conventionally `:9094`, since those refuse plaintext
-connections outright.
+Connect to the messaging server, Kafka or NATS, over TLS. Required for servers
+that expose a TLS-only listener, such as a Kafka broker on `:9094`, since those
+refuse plaintext connections outright. YAML: `enable_tls`.
 
-By default this is server-authenticated TLS: goBMP verifies the broker
-certificate and presents no client certificate. To use mutual TLS, also set
-both `--kafka-client-cert` and `--kafka-client-key` below. The negotiated
-protocol floor is TLS 1.2, and broker certificate and hostname verification
-remain enabled.
+By default this is server-authenticated TLS: goBMP verifies the server
+certificate and presents no client certificate. To use mutual TLS, also set both
+`--client-cert` and `--client-key`. The negotiated protocol floor is TLS 1.2, and
+server certificate and hostname verification remain enabled.
 
 ```
---kafka-ca={path}
+--server-ca={path}
 ```
 **Default:** empty (host trust store)
 
-Path to a PEM bundle used to verify the broker certificate. Only consulted when
-`--kafka-tls` is set.
+Path to a PEM bundle used to verify the server certificate. Requires
+`--enable-tls`. YAML: `server_ca`.
 
-Leave it empty when the broker certificate chains to a CA the host already
-trusts; supply it when the broker uses a private CA that is not installed as a
+Leave it empty when the server certificate chains to a CA the host already
+trusts; supply it when the server uses a private CA that is not installed as a
 system trust anchor. An unreadable file, or one containing no certificate, is
 rejected at startup before any connection is attempted.
 
 ```
---kafka-client-cert={path}
+--client-cert={path}
 ```
 **Default:** empty (client certificate authentication disabled)
 
-Path to a PEM-encoded Kafka client certificate chain. Use with
-`--kafka-client-key` and `--kafka-tls`. The Kafka broker must trust the CA that
-issued this certificate.
+Path to a PEM-encoded client certificate chain. Use with `--client-key` and
+`--enable-tls`. The server must trust the CA that issued this certificate.
+YAML: `client_cert`.
 
 ```
---kafka-client-key={path}
+--client-key={path}
 ```
 **Default:** empty (client certificate authentication disabled)
 
-Path to the private key matching `--kafka-client-cert`. Both client paths must
-be set together. Keep the key file secret and readable only by the goBMP
-service and administrators. Supply the path only; do not put the private key
-contents in configuration or command-line arguments.
+Path to the private key matching `--client-cert`. Both client paths must be set
+together. Keep the key file secret and readable only by the goBMP service and
+administrators. Supply the path only; do not put the private key contents in
+configuration or command-line arguments. YAML: `client_key`.
+
+```
+--kafka-tls, --kafka-ca={path}, --kafka-client-cert={path}, --kafka-client-key={path}
+```
+**Deprecated**, removed on Dec 24th, 2027. Kafka-only equivalents of
+`--enable-tls`, `--server-ca`, `--client-cert` and `--client-key`, with the same
+YAML keys under `kafka_config` (`kafka_tls`, `kafka_ca`, `kafka_client_cert`,
+`kafka_client_key`). They keep working for the Kafka publisher and log a
+deprecation warning. See [Publishing over TLS](#publishing-over-tls-and-mutual-tls-kafka-and-nats).
 
 ```
 --kafka-topic-prefix={prefix}
@@ -500,7 +556,7 @@ kafka_config:
 ```
 **Default:** none (NATS disabled)
 
-NATS server URL for publishing messages. Example: `--nats-server=nats://nats.example.com:4222`
+NATS server URL for publishing messages. Example: `--nats-server=nats://nats.example.com:4222`. For TLS, add `--enable-tls`; the URL scheme may be `nats://` or `tls://`.
 
 ```
 --nats-max-pending-acks={count}

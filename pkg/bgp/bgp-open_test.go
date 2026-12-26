@@ -399,3 +399,37 @@ func TestBGPRoleString(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenMessageLocalASN(t *testing.T) {
+	tests := []struct {
+		name   string
+		open   *OpenMessage
+		expect uint32
+	}{
+		{name: "nil open message", open: nil, expect: 0},
+		{name: "2-byte ASN without capability", open: &OpenMessage{MyAS: 65000}, expect: 65000},
+		{
+			name: "4-byte ASN capability wins over MyAS",
+			open: &OpenMessage{
+				MyAS:         23456,
+				Capabilities: Capability{65: {{Value: []byte{0xfa, 0x56, 0xea, 0x00}}}},
+			},
+			expect: 4200000000,
+		},
+		{
+			name: "short 4-byte capability falls back to MyAS",
+			open: &OpenMessage{
+				MyAS:         65000,
+				Capabilities: Capability{65: {{Value: []byte{0x01}}}},
+			},
+			expect: 65000,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.open.LocalASN(); got != tt.expect {
+				t.Errorf("expected %d, got %d", tt.expect, got)
+			}
+		})
+	}
+}

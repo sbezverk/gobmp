@@ -1,4 +1,4 @@
-package kafka
+package config
 
 import (
 	"crypto/tls"
@@ -7,16 +7,16 @@ import (
 	"os"
 )
 
-// newTLSConfig builds the client TLS configuration used for broker
+// NewTLSConfig builds the client TLS configuration used for messaging server
 // connections. caFile is an optional path to a PEM bundle to verify the
-// broker's certificate against; when empty the host's system trust store is
+// messaging server's certificate against; when empty the host's system trust store is
 // used.
 //
 // This is one-way (server-authenticated) TLS by default. If clientCert and clientKey
 // are provided, mutual TLS is enabled and the client presents its certificate.
-func newTLSConfig(caFile, clientCert, clientKey string) (*tls.Config, error) {
+func NewTLSConfig(caFile, clientCert, clientKey string) (*tls.Config, error) {
 	if (clientCert == "") != (clientKey == "") {
-		return nil, fmt.Errorf("kafka: client certificate and key must be provided together")
+		return nil, fmt.Errorf("messaging server: client certificate and key must be provided together")
 	}
 
 	cfg := &tls.Config{
@@ -25,7 +25,7 @@ func newTLSConfig(caFile, clientCert, clientKey string) (*tls.Config, error) {
 	if caFile != "" {
 		pem, err := os.ReadFile(caFile)
 		if err != nil {
-			return nil, fmt.Errorf("kafka: cannot read CA file %q: %w", caFile, err)
+			return nil, fmt.Errorf("messaging server: cannot read CA file %q: %w", caFile, err)
 		}
 		pool := x509.NewCertPool()
 		// AppendCertsFromPEM reports failure with a bool rather than an error, and
@@ -33,7 +33,7 @@ func newTLSConfig(caFile, clientCert, clientKey string) (*tls.Config, error) {
 		// truncated bundle yields an empty pool and the handshake fails later with
 		// an opaque "unknown authority" instead of naming the real problem.
 		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("kafka: no certificates found in CA file %q", caFile)
+			return nil, fmt.Errorf("messaging server: no certificates found in CA file %q", caFile)
 		}
 		cfg.RootCAs = pool
 	}
@@ -41,17 +41,10 @@ func newTLSConfig(caFile, clientCert, clientKey string) (*tls.Config, error) {
 	if clientCert != "" && clientKey != "" {
 		cert, err := tls.LoadX509KeyPair(clientCert, clientKey)
 		if err != nil {
-			return nil, fmt.Errorf("kafka: cannot load client certificate %q and key %q: %w", clientCert, clientKey, err)
+			return nil, fmt.Errorf("messaging server: cannot load client certificate %q and key %q: %w", clientCert, clientKey, err)
 		}
 		cfg.Certificates = []tls.Certificate{cert}
 	}
 
 	return cfg, nil
-}
-
-// NewTLSConfig builds a client TLS configuration for Kafka broker connections.
-// An empty CA path uses the system trust store. Supplying both clientCert and
-// clientKey enables mutual TLS.
-func NewTLSConfig(caFile, clientCert, clientKey string) (*tls.Config, error) {
-	return newTLSConfig(caFile, clientCert, clientKey)
 }

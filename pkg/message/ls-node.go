@@ -26,6 +26,7 @@ func (p *producer) lsNode(node *base.NodeNLRI, _ /* place holder for the next ho
 		PeerType:   uint8(ph.PeerType),
 		PeerHash:   ph.GetPeerHash(),
 		PeerASN:    ph.PeerAS,
+		LocalASN:   ph.Identity.LocalASN,
 		Timestamp:  ph.GetPeerTimestamp(),
 		DomainID:   node.GetIdentifier(),
 	}

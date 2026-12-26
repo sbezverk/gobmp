@@ -31,6 +31,7 @@ func (p *producer) lsOpaque(nlriType uint16, nlri interface{}, safi uint8, nextH
 		PeerHash:   ph.GetPeerHash(),
 		PeerIP:     ph.GetPeerAddrString(),
 		PeerASN:    ph.PeerAS,
+		LocalASN:   ph.Identity.LocalASN,
 		Timestamp:  ph.GetPeerTimestamp(),
 		Nexthop:    nextHop,
 		SAFI:       safi,

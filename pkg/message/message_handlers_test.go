@@ -22,6 +22,7 @@ type recordingPublisher struct {
 type recordedMsg struct {
 	msgType int
 	payload []byte
+	hash    []byte
 }
 
 func (r *recordingPublisher) PublishMessage(msgType int, msgHash []byte, msg []byte) error {
@@ -29,7 +30,7 @@ func (r *recordingPublisher) PublishMessage(msgType int, msgHash []byte, msg []b
 	defer r.mu.Unlock()
 	payload := make([]byte, len(msg))
 	copy(payload, msg)
-	r.msgs = append(r.msgs, recordedMsg{msgType: msgType, payload: payload})
+	r.msgs = append(r.msgs, recordedMsg{msgType: msgType, payload: payload, hash: bytes.Clone(msgHash)})
 	return nil
 }
 
@@ -68,6 +69,8 @@ func TestUnicastPrefixEqual_Symmetric(t *testing.T) {
 		{name: "IsLocRIB", a: UnicastPrefix{IsLocRIB: false}, b: UnicastPrefix{IsLocRIB: true}},
 		{name: "IsLocRIBFiltered", a: UnicastPrefix{IsLocRIBFiltered: false}, b: UnicastPrefix{IsLocRIBFiltered: true}},
 		{name: "TableName", a: UnicastPrefix{TableName: "VRF-A"}, b: UnicastPrefix{TableName: "VRF-B"}},
+		{name: "PeerASN", a: UnicastPrefix{PeerASN: 65000}, b: UnicastPrefix{PeerASN: 65001}},
+		{name: "LocalASN", a: UnicastPrefix{LocalASN: 65000}, b: UnicastPrefix{LocalASN: 4200000000}},
 		{name: "LocalRouteRole nil mismatch", a: UnicastPrefix{}, b: UnicastPrefix{LocalRouteRole: rolePointer(bgp.BGPRoleProvider)}},
 		{name: "LocalRouteRole value mismatch", a: UnicastPrefix{LocalRouteRole: rolePointer(bgp.BGPRoleProvider)}, b: UnicastPrefix{LocalRouteRole: rolePointer(bgp.BGPRoleCustomer)}},
 		{name: "PeerRouteRole nil mismatch", a: UnicastPrefix{}, b: UnicastPrefix{PeerRouteRole: rolePointer(bgp.BGPRoleCustomer)}},

@@ -59,6 +59,40 @@ func TestValidateNHC(t *testing.T) {
 	})
 }
 
+func TestValidateNHCELCv3(t *testing.T) {
+	nextHop := []byte{198, 51, 100, 1}
+	elc := []byte{0, 1, 0, 0}
+	other := []byte{0, 4, 0, 0}
+	tests := map[string]struct {
+		afi       uint16
+		safi      uint8
+		tlvs      []byte
+		wantNHC   bool
+		wantELCv3 bool
+	}{
+		"labeled unicast":            {1, 4, elc, true, true},
+		"L3VPN":                      {1, 128, elc, true, true},
+		"EVPN":                       {25, 70, elc, true, true},
+		"unicast, others kept":       {1, 1, append(append([]byte{}, elc...), other...), true, false},
+		"unicast, nothing remaining": {1, 1, elc, false, false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			value := append([]byte{byte(tt.afi >> 8), byte(tt.afi), tt.safi, 4}, nextHop...)
+			value = append(value, tt.tlvs...)
+			update := &bgp.Update{BaseAttributes: &bgp.BaseAttributes{NHC: parsedNHC(t, value)}}
+			validateNHC(update, tt.afi, tt.safi, nextHop, nil)
+			attributes := update.BaseAttributes
+			if (attributes.NHC != nil) != tt.wantNHC || attributes.NHCEmpty == tt.wantNHC || attributes.NHCDiscarded {
+				t.Fatalf("unexpected NHC state: %+v", attributes)
+			}
+			if tt.wantNHC && attributes.NHC.ELCv3 != tt.wantELCv3 {
+				t.Fatalf("ELCv3 = %t, want %t", attributes.NHC.ELCv3, tt.wantELCv3)
+			}
+		})
+	}
+}
+
 func TestCopyUpdateCopiesNHCState(t *testing.T) {
 	original := &bgp.Update{BaseAttributes: &bgp.BaseAttributes{
 		NHCAttr: []byte{1},
@@ -69,9 +103,15 @@ func TestCopyUpdateCopiesNHCState(t *testing.T) {
 				Value: []byte{1},
 			}},
 			BGPID: &bgp.NHCBGPID{Identifier: "192.0.2.1", AS: 65000},
+			NNHN:  &bgp.NHCNNHN{NextHopBGPID: "192.0.2.1", NextNextHopBGPIDs: []string{"192.0.2.10"}},
 		},
 	}}
 	copied := copyUpdate(original)
+	copied.BaseAttributes.NHC.NNHN.NextHopBGPID = "192.0.2.2"
+	copied.BaseAttributes.NHC.NNHN.NextNextHopBGPIDs[0] = "192.0.2.20"
+	if nnhn := original.BaseAttributes.NHC.NNHN; nnhn.NextHopBGPID != "192.0.2.1" || nnhn.NextNextHopBGPIDs[0] != "192.0.2.10" {
+		t.Fatal("copyUpdate shared mutable NNHN state with the original update")
+	}
 	copied.BaseAttributes.NHCAttr[0] = 2
 	copied.BaseAttributes.NHC.NextHop[0] = 198
 	copied.BaseAttributes.NHC.Characteristics[0].Value[0] = 2

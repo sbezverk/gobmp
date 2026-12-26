@@ -108,6 +108,20 @@ func (o *OpenMessage) BGPRoleCapability() (BGPRole, bool) {
 	return BGPRole(v[0].Value[0]), true
 }
 
+// LocalASN returns the local autonomous system number from the Open message.
+// If the Open message indicates 4-byte AS capability, it returns the 4-byte ASN.
+// Otherwise, it returns the 2-byte MyAS field as a uint32.
+func (o *OpenMessage) LocalASN() uint32 {
+	if o == nil {
+		return 0
+	}
+	localASN, cap65 := o.Is4BytesASCapable()
+	if cap65 {
+		return localASN
+	}
+	return uint32(o.MyAS)
+}
+
 // UnmarshalBGPOpenMessage validate information passed in byte slice and returns BGPOpenMessage object
 func UnmarshalBGPOpenMessage(b []byte) (*OpenMessage, error) {
 	if glog.V(6) {

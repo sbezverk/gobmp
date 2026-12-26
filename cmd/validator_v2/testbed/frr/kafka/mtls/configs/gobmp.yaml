@@ -1,0 +1,11 @@
+active_mode: true
+speakers_list:
+  - "10.1.1.3:57000"
+
+enable_tls: true
+server_ca: "/etc/kafka/certs/ca.crt"
+client_cert: "/etc/kafka/certs/client.crt"
+client_key: "/etc/kafka/certs/client.key"
+
+kafka_config:
+  kafka_srv: "kafka:9094"

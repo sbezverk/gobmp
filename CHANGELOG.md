@@ -4,6 +4,45 @@ Message updates and major project changes should be documented here.
 
 ## [Unreleased]
 
+### 2026-12-25
+
+#### Added
+
+- TLS and mutual TLS for the NATS publisher, and one set of TLS settings for both messaging servers: `--enable-tls`, `--server-ca`, `--client-cert` and `--client-key`, with the YAML keys `enable_tls`, `server_ca`, `client_cert` and `client_key` at the top level of the configuration file. TLS 1.2 is the minimum, and the server certificate and host name are always verified. An empty `server_ca` uses the host trust store, and a client certificate and key must be given together
+
+#### Changed
+
+- The Kafka only settings `--kafka-tls`, `--kafka-ca`, `--kafka-client-cert`, `--kafka-client-key` and the YAML keys `kafka_tls`, `kafka_ca`, `kafka_client_cert`, `kafka_client_key` are deprecated, to be removed on Dec 24th, 2027. They keep working for the Kafka publisher and log a deprecation warning. When a deprecated setting and its replacement are both given with different values, goBMP exits with a "conflicting" error. The deprecated settings are ignored when the NATS publisher is used
+- A CA file, client certificate or client key given without TLS enabled is now an error at startup. Before, `kafka_ca` without `kafka_tls` was silently ignored. Remove the unused setting or enable TLS
+- The `kafka` package no longer provides `NewTLSConfig`, and its `Config` carries a ready `*tls.Config` in `KafkaTLS` instead of the TLS file paths. Use `config.NewTLSConfig` from `pkg/config`
+
+### 2026-12-24
+
+#### Added
+
+- `validator_v2` can consume messages from NATS JetStream as well as Kafka. Use `--nats-srv=<nats://host:port>` instead of `--kafka-srv`; exactly one of the two must be set. The tool reads the `goBMP` stream with a per-run durable consumer, and `observe.topic` is the NATS subject, for example `gobmp.parsed.unicast_prefix_v4`. The exported `NATSgoBMPStreamName` constant in `pkg/nats` names the stream
+- Integration test beds and CI jobs for FRR with Kafka without TLS and with NATS without TLS, next to the existing Kafka mTLS one. The FRR test beds now live under `cmd/validator_v2/testbed/frr/<kafka|nats>/<mtls|no_tls>`, and the integration jobs run in two waves of at most four jobs
+
+#### Changed
+
+- `validator_v2` TLS flags are no longer Kafka specific, as they apply to whichever messaging server is used. `--kafka-tls`, `--kafka-ca`, `--kafka-client-cert` and `--kafka-client-key` are now `--enable-tls`, `--server-ca`, `--client-cert` and `--client-key`. The `gobmp` flags and configuration keys are unchanged. TLS for the NATS consumer requires a `tls://` server URL; `gobmp` does not yet publish to NATS over TLS
+
+### 2026-12-23
+
+#### Added
+
+- NHC attribute (RFC 10093): `base_attrs.nhc` now carries `elcv3` (draft-ietf-idr-elc) and `nnhn`, with `next_hop_bgp_id` and `next_next_hop_bgp_ids` (draft-ietf-idr-next-next-hop-nodes). Both are omitted when absent, and the raw TLVs stay in `characteristics`
+
+#### Changed
+
+- A malformed or repeated ELCv3 or NNHN, and an ELCv3 on a route whose address family has no embedded labels, is removed from `characteristics` and counted in `discarded_characteristics`. If nothing is left, `nhc` is omitted and `nhc_empty` is set. `nhc_attr` still has the received octets
+
+### 2026-12-16
+
+#### Fixed
+
+- Statistics Report messages left out a scalar counter that the router sent as 0 (for example `ads_rib_in`, `local_rib`), so it looked like a counter that was not sent (RFC 9972 §5). A counter in the report is now published even when it is 0, and a counter not in the report stays absent. No new JSON keys, and the Go `Stats` type is unchanged
+
 ### 2026-12-11
 
 #### Added
@@ -16,8 +55,11 @@ Message updates and major project changes should be documented here.
 
 - SRv6 SID Structure TLV 1252 (RFC 9514 §8) with a length other than 4 is rejected. A value shorter than 4 octets previously crashed the process
 - A malformed SRv6 TLV (1038, 1106, 1162, 1250, 1251, 1252, or a sub-TLV of 1107/1108) in a BGP-LS Attribute now discards the whole attribute, with an error log naming the TLV, instead of publishing the other fields without it. RFC 9552 §8.2.2 requires this for invalid sub-TLV lengths; a wrong value length is discarded the same way so consumers never see a partial set of SIDs. The NLRI is still published without attribute fields, except BGP-LS-SPF, where it is treated as withdraw (RFC 9815 §7.1)
+- BGP-LS link messages dropped the IPv6 interface and neighbor addresses (TLVs 261/262, RFC 9552 §5.2.2) of a dual-stack link: `ls_link` now carries `local_link_ipv4`, `remote_link_ipv4`, `local_link_ipv6` and `remote_link_ipv6`, as Inter-AS links already do, and a single-family link also carries the keys for its family; `local_link_ip` and `remote_link_ip` are unchanged
 - A truncated Sub-Sub-TLV inside an SRv6 SID Information Sub-TLV no longer panics or reads the octets that follow it. The decoded Prefix-SID is rejected instead
+- BGP-LS SR Segment List TLV 1205 (RFC 9857 §5.7) flags were read one octet late, so `d_flag` reported the M bit and the other flags did not match the wire: `d_flag` to `m_flag` in `policy_state.segment_lists` are now read from bits 0-8
 - Now also rejected: an SRv6 SID Information Sub-TLV of 20 octets (RFC 9252 §7), and one or two octets left after its 21 fixed octets
+- `ls_link` lost the IPv6 router IDs of a dual-stack link (RFC 9552 §5.3.2.1): the first instance of each of TLVs 1028-1031 is now also published as `local_ipv4_router_id`, `local_ipv6_router_id`, `remote_ipv4_router_id` and `remote_ipv6_router_id`, omitted unless it has a 4-octet (IPv4) or 16-octet (IPv6) value; `router_id` and `remote_router_id` are unchanged
 - A SID Structure Sub-Sub-TLV whose length is not 6 (RFC 9252 §3.2.1) but fits in its Sub-TLV is logged and left out of the output, and the rest of the attribute is kept (RFC 9252 §7). Before, a shorter one rejected the attribute and a longer one was decoded from its first 6 octets
 - A rejected attribute drops only the decoded `prefix_sid` and `base_attrs.prefix_sid`, including any Label-Index and SRGB in it. `base_attrs.bgp_prefix_sid` is not affected by these checks. Announcements are still published as `add`, because treat-as-withdraw is not implemented. MUP ISD and DSD announcements with a rejected attribute are not published
 - Only the first SRv6 L3 Service TLV in the attribute is used; later ones are ignored, even if empty or malformed, but must still fit within the attribute (RFC 9252 §7)

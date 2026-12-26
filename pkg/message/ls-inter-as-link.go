@@ -43,6 +43,7 @@ func (p *producer) lsInterASLink(link *base.InterASLinkNLRI, nextHop string, op 
 		PeerType:             uint8(ph.PeerType),
 		PeerHash:             ph.GetPeerHash(),
 		PeerASN:              ph.PeerAS,
+		LocalASN:             ph.Identity.LocalASN,
 		Timestamp:            ph.GetPeerTimestamp(),
 		DomainID:             link.GetIdentifier(),
 		Nexthop:              nextHop,

@@ -1,6 +1,7 @@
 package kafka
 
 import (
+	"crypto/tls"
 	"testing"
 	"time"
 
@@ -219,5 +220,34 @@ func TestWaitForControllerBrokerConnection_NilController(t *testing.T) {
 	_, err := waitForControllerBrokerConnection(&nilControllerAdmin{}, nil, time.Millisecond)
 	if err == nil {
 		t.Fatal("waitForControllerBrokerConnection() error = nil, want error")
+	}
+}
+
+func TestNewSaramaConfigTLS(t *testing.T) {
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	tests := []struct {
+		name       string
+		kConfig    *Config
+		wantEnable bool
+	}{
+		{name: "plaintext", kConfig: &Config{ServerAddress: "127.0.0.1:9092"}},
+		{name: "TLS", kConfig: &Config{ServerAddress: "127.0.0.1:9094", KafkaTLS: tlsCfg}, wantEnable: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := newSaramaConfig(tt.kConfig)
+			if cfg.Net.TLS.Enable != tt.wantEnable {
+				t.Errorf("Net.TLS.Enable = %t, want %t", cfg.Net.TLS.Enable, tt.wantEnable)
+			}
+			if tt.wantEnable && cfg.Net.TLS.Config != tlsCfg {
+				t.Errorf("Net.TLS.Config = %v, want the configured TLS settings", cfg.Net.TLS.Config)
+			}
+			if !tt.wantEnable && cfg.Net.TLS.Config != nil {
+				t.Errorf("Net.TLS.Config = %v, want nil", cfg.Net.TLS.Config)
+			}
+			if !cfg.Producer.Return.Successes || !cfg.Producer.Return.Errors {
+				t.Error("the producer must report successes and errors")
+			}
+		})
 	}
 }

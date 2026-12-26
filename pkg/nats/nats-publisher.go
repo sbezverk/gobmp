@@ -1,6 +1,7 @@
 package nats
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"sync"
@@ -10,6 +11,12 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/sbezverk/gobmp/pkg/bmp"
 	"github.com/sbezverk/gobmp/pkg/pub"
+)
+
+// Define the NATS stream name for goBMP. It can be used when creating or referencing the stream in NATS,
+// by producers as well as consumers.
+const (
+	NATSgoBMPStreamName = "goBMP"
 )
 
 // Define constants for each topic name
@@ -80,6 +87,8 @@ type Config struct {
 	// by Stop, as when the reconnect attempts run out; every later publish
 	// fails. nil only logs it.
 	OnConnectionLost func()
+	// NatsTLS carries the TLS configuration for NATS connections. nil means plaintext.
+	NatsTLS *tls.Config
 }
 
 // withDefaults returns c with zero fields set to their defaults, or an
@@ -323,7 +332,7 @@ func mergeSubjects(existing, required []string) ([]string, bool) {
 func (p *publisher) createStreams() error {
 	// Define the stream configuration
 	streamConfig := &nats.StreamConfig{
-		Name:      "goBMP",
+		Name:      NATSgoBMPStreamName,
 		Subjects:  []string{parsedWildcardSubject, rawMessageTopic},
 		Storage:   nats.FileStorage,
 		Retention: nats.InterestPolicy,
@@ -379,6 +388,17 @@ func NewPublisher(natsSrv string) (pub.Publisher, error) {
 	return NewPublisherWithConfig(&Config{ServerAddress: natsSrv})
 }
 
+// clientOptions returns the connection options for c, which add TLS when
+// c.NatsTLS is set.
+func clientOptions(c *Config) []nats.Option {
+	opts := connectOptions()
+	if c.NatsTLS != nil {
+		opts = append(opts, nats.Secure(c.NatsTLS))
+	}
+
+	return opts
+}
+
 // NewPublisherWithConfig instantiates a new instance of a NATS publisher.
 func NewPublisherWithConfig(cfg *Config) (pub.Publisher, error) {
 	if cfg == nil {
@@ -389,8 +409,7 @@ func NewPublisherWithConfig(cfg *Config) (pub.Publisher, error) {
 		return nil, err
 	}
 	glog.Infof("Initializing NATS producer client (max pending acks %d, ack timeout %s)", c.MaxPendingAcks, c.AckTimeout)
-
-	nc, err := nats.Connect(c.ServerAddress, connectOptions()...)
+	nc, err := nats.Connect(c.ServerAddress, clientOptions(&c)...)
 	if err != nil {
 		return nil, err
 	}

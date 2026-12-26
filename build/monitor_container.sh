@@ -3,6 +3,7 @@
 cn=$1
 router_cn=${2:-xr-1}
 router_ip=${3:-10.1.1.3}
+publisher=${4:-Kafka}
 cid=$(docker ps --filter "name=${cn}" --format '{{.ID}}' | head -1)
 
 if [[ ${cid} == "" ]]; then
@@ -18,7 +19,7 @@ i=0
 
 while [ ${done} == false ]; do
 
-        msg=$(docker logs ${cid} 2>&1 | grep "Kafka publisher has been successfully initialized")
+        msg=$(docker logs ${cid} 2>&1 | grep "${publisher} publisher has been successfully initialized")
         if [[ ${msg} != "" ]]; then
                 done=true
                 found=true
