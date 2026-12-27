@@ -44,6 +44,7 @@ func (p *producer) buildFlowspecMessage(operation string, nlri bgp.MPNLRI, ph *b
 		Action:         operation,
 		RouterHash:     ph.Identity.RouterHash,
 		RouterIP:       ph.Identity.RouterIP,
+		PeerHash:       ph.GetPeerHash(),
 		PeerType:       uint8(ph.PeerType),
 		PeerASN:        ph.PeerAS,
 		LocalASN:       ph.Identity.LocalASN,
