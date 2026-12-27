@@ -102,6 +102,7 @@ func (p *producer) producePeerMessage(op int, msg bmp.Message, peerID bmp.PeerId
 	}
 
 	m.SpeakerIP = msg.SpeakerIP
+	m.PeerHash = msg.PeerHeader.GetPeerHash()
 
 	p.identityLock.RLock()
 	m.RouterName = p.routerName
