@@ -62,8 +62,8 @@ func TestUnmarshalBGPBaseAttributes_AllAttrTypes(t *testing.T) {
 		t.Fatal("got nil BaseAttributes")
 	}
 
-	if got.LocalPref != 100 {
-		t.Errorf("LocalPref = %d, want 100", got.LocalPref)
+	if got.LocalPref == nil || *got.LocalPref != 100 {
+		t.Errorf("LocalPref = %s, want 100", optionalUint32String(got.LocalPref))
 	}
 	if got.OriginatorID != "192.168.1.1" {
 		t.Errorf("OriginatorID = %q, want %q", got.OriginatorID, "192.168.1.1")
@@ -90,7 +90,7 @@ func TestBaseAttributes_Equal(t *testing.T) {
 	base := &BaseAttributes{
 		Origin:        "igp",
 		Nexthop:       "10.0.0.1",
-		LocalPref:     100,
+		LocalPref:     new(uint32(100)),
 		OriginatorID:  "192.168.1.1",
 		ClusterList:   "10.0.0.1",
 		IsAtomicAgg:   true,
@@ -127,7 +127,7 @@ func TestBaseAttributes_Equal(t *testing.T) {
 
 	t.Run("different LocalPref", func(t *testing.T) {
 		other := *base
-		other.LocalPref = 200
+		other.LocalPref = new(uint32(200))
 		equal, _ := base.Equal(&other)
 		if equal {
 			t.Error("Equal() = true for different LocalPref, want false")
@@ -621,5 +621,81 @@ func TestBaseAttributes_TunnelEncapAttr_JSON(t *testing.T) {
 	}
 	if strings.Contains(string(out), "tunnel_encap_attr") {
 		t.Errorf("absent TunnelEncapAttr must be omitted, got %s", out)
+	}
+}
+
+func TestMEDAndLocalPrefJSON(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  []byte
+		want string
+	}{
+		{
+			name: "both 0",
+			raw:  []byte{0x40, 1, 1, 0, 0x80, 4, 4, 0, 0, 0, 0, 0x40, 5, 4, 0, 0, 0, 0},
+			want: `{"base_attr_hash":"3f2829b2ffe8434d67f98a2a98968652","origin":"igp","med":0,"local_pref":0,"is_atomic_agg":false}`,
+		},
+		{
+			name: "neither",
+			raw:  []byte{0x40, 1, 1, 0},
+			want: `{"base_attr_hash":"93b885adfe0da089cdf634904fd59f71","origin":"igp","is_atomic_agg":false}`,
+		},
+		{
+			name: "MED 20 and LOCAL_PREF 100",
+			raw:  []byte{0x40, 1, 1, 0, 0x80, 4, 4, 0, 0, 0, 20, 0x40, 5, 4, 0, 0, 0, 100},
+			want: `{"base_attr_hash":"f97667725a02dc51d4f67145b95034d1","origin":"igp","med":20,"local_pref":100,"is_atomic_agg":false}`,
+		},
+		{
+			name: "both 3 bytes long",
+			raw:  []byte{0x40, 1, 1, 0, 0x80, 4, 3, 0, 0, 20, 0x40, 5, 3, 0, 0, 100},
+			want: `{"base_attr_hash":"5736bc3df02af81af4b3f6c1ad2cbc11","origin":"igp","is_atomic_agg":false}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			attrs, err := UnmarshalBGPBaseAttributes(tt.raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := json.Marshal(attrs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("JSON = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBaseAttributes_EqualMEDAndLocalPref(t *testing.T) {
+	tests := []struct {
+		name          string
+		first, second []byte
+		wantDiffs     []string
+	}{
+		{"MED absent and 0", nil, []byte{0x80, 4, 4, 0, 0, 0, 0}, []string{"med mismatch: absent and 0"}},
+		{"MED 0 and 0", []byte{0x80, 4, 4, 0, 0, 0, 0}, []byte{0x80, 4, 4, 0, 0, 0, 0}, []string{}},
+		{"MED 0 and 5", []byte{0x80, 4, 4, 0, 0, 0, 0}, []byte{0x80, 4, 4, 0, 0, 0, 5}, []string{"med mismatch: 0 and 5"}},
+		{"LOCAL_PREF absent and 0", nil, []byte{0x40, 5, 4, 0, 0, 0, 0}, []string{"local_pref mismatch: absent and 0"}},
+		{"LOCAL_PREF 0 and 0", []byte{0x40, 5, 4, 0, 0, 0, 0}, []byte{0x40, 5, 4, 0, 0, 0, 0}, []string{}},
+		{"LOCAL_PREF 0 and 5", []byte{0x40, 5, 4, 0, 0, 0, 0}, []byte{0x40, 5, 4, 0, 0, 0, 5}, []string{"local_pref mismatch: 0 and 5"}},
+	}
+	origin := []byte{0x40, 1, 1, 0}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			first, err := UnmarshalBGPBaseAttributes(append(origin[:4:4], tt.first...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			second, err := UnmarshalBGPBaseAttributes(append(origin[:4:4], tt.second...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			equal, diffs := first.Equal(second)
+			if equal != (len(tt.wantDiffs) == 0) || !reflect.DeepEqual(diffs, tt.wantDiffs) {
+				t.Errorf("Equal() = %t, %q, want diffs %q", equal, diffs, tt.wantDiffs)
+			}
+		})
 	}
 }

@@ -104,11 +104,11 @@ func TestUnmarshalAttrSet_ValidWithMultipleAttrs(t *testing.T) {
 	if pa.Origin != "igp" {
 		t.Errorf("expected origin igp, got %q", pa.Origin)
 	}
-	if pa.MED != 100 {
-		t.Errorf("expected MED 100, got %d", pa.MED)
+	if pa.MED == nil || *pa.MED != 100 {
+		t.Errorf("expected MED 100, got %s", optionalUint32String(pa.MED))
 	}
-	if pa.LocalPref != 200 {
-		t.Errorf("expected LocalPref 200, got %d", pa.LocalPref)
+	if pa.LocalPref == nil || *pa.LocalPref != 200 {
+		t.Errorf("expected LocalPref 200, got %s", optionalUint32String(pa.LocalPref))
 	}
 }
 
@@ -350,7 +350,7 @@ func TestBaseAttributes_Equal_AttrSet(t *testing.T) {
 				PathAttributes: &BaseAttributes{
 					BaseAttrHash: "aaa",
 					Origin:       "igp",
-					MED:          100,
+					MED:          new(uint32(100)),
 				},
 			}},
 			b: &BaseAttributes{AttrSet: &AttrSet{
@@ -358,7 +358,7 @@ func TestBaseAttributes_Equal_AttrSet(t *testing.T) {
 				PathAttributes: &BaseAttributes{
 					BaseAttrHash: "bbb",
 					Origin:       "igp",
-					MED:          100,
+					MED:          new(uint32(100)),
 				},
 			}},
 			isEqual: true,
@@ -433,11 +433,11 @@ func TestBaseAttributes_Equal_AttrSet(t *testing.T) {
 			name: "embedded different MED",
 			a: &BaseAttributes{AttrSet: &AttrSet{
 				OriginAS:       65001,
-				PathAttributes: &BaseAttributes{MED: 100},
+				PathAttributes: &BaseAttributes{MED: new(uint32(100))},
 			}},
 			b: &BaseAttributes{AttrSet: &AttrSet{
 				OriginAS:       65001,
-				PathAttributes: &BaseAttributes{MED: 200},
+				PathAttributes: &BaseAttributes{MED: new(uint32(200))},
 			}},
 			isEqual:    false,
 			diffSubstr: "med mismatch",
@@ -516,8 +516,8 @@ func TestUnmarshalAttrSet_EndToEndViaBaseAttributes(t *testing.T) {
 	if ba.AttrSet.PathAttributes.Origin != "igp" {
 		t.Errorf("expected embedded origin igp, got %q", ba.AttrSet.PathAttributes.Origin)
 	}
-	if ba.AttrSet.PathAttributes.MED != 42 {
-		t.Errorf("expected embedded MED 42, got %d", ba.AttrSet.PathAttributes.MED)
+	if med := ba.AttrSet.PathAttributes.MED; med == nil || *med != 42 {
+		t.Errorf("expected embedded MED 42, got %s", optionalUint32String(med))
 	}
 }
 

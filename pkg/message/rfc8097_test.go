@@ -325,8 +325,8 @@ func TestRFC8097_ExtractOriginValidation_Integration(t *testing.T) {
 		ASPath:           []uint32{65000, 65001, 65002},
 		ASPathCount:      3,
 		Nexthop:          "192.168.1.1",
-		MED:              100,
-		LocalPref:        200,
+		MED:              new(uint32(100)),
+		LocalPref:        new(uint32(200)),
 		ExtCommunityList: []string{"rt=65000:100", "ov-state=valid", "color=500", "ro=65000:200"},
 	}
 

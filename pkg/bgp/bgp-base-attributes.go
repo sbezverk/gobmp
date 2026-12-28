@@ -39,8 +39,8 @@ type BaseAttributes struct {
 	ASPathCount    int32           `json:"as_path_count,omitempty"`
 	ASPathSegments []ASPathSegment `json:"as_path_segments,omitempty"`
 	Nexthop        string          `json:"nexthop,omitempty"`
-	MED            uint32          `json:"med,omitempty"`
-	LocalPref      uint32          `json:"local_pref,omitempty"`
+	MED            *uint32         `json:"med,omitempty"`        // nil when absent, 0 is a valid value
+	LocalPref      *uint32         `json:"local_pref,omitempty"` // nil when absent, 0 is a valid value
 	IsAtomicAgg    bool            `json:"is_atomic_agg"`
 	Aggregator     []byte          `json:"aggregator,omitempty"`
 	CommunityList  []string        `json:"community_list,omitempty"`
@@ -189,13 +189,13 @@ func (ba *BaseAttributes) Equal(oba *BaseAttributes) (bool, []string) {
 		equal = false
 		diffs = append(diffs, "nexthop mismatch: "+ba.Nexthop+" and "+oba.Nexthop)
 	}
-	if ba.MED != oba.MED {
+	if !reflect.DeepEqual(ba.MED, oba.MED) {
 		equal = false
-		diffs = append(diffs, "med mismatch: "+strconv.Itoa(int(ba.MED))+" and "+strconv.Itoa(int(oba.MED)))
+		diffs = append(diffs, "med mismatch: "+optionalUint32String(ba.MED)+" and "+optionalUint32String(oba.MED))
 	}
-	if ba.LocalPref != oba.LocalPref {
+	if !reflect.DeepEqual(ba.LocalPref, oba.LocalPref) {
 		equal = false
-		diffs = append(diffs, "local_pref mismatch: "+strconv.Itoa(int(ba.LocalPref))+" and "+strconv.Itoa(int(oba.LocalPref)))
+		diffs = append(diffs, "local_pref mismatch: "+optionalUint32String(ba.LocalPref)+" and "+optionalUint32String(oba.LocalPref))
 	}
 	if ba.IsAtomicAgg != oba.IsAtomicAgg {
 		equal = false
@@ -288,6 +288,13 @@ func (ba *BaseAttributes) Equal(oba *BaseAttributes) (bool, []string) {
 
 	return equal, diffs
 
+}
+
+func optionalUint32String(value *uint32) string {
+	if value == nil {
+		return "absent"
+	}
+	return strconv.FormatUint(uint64(*value), 10)
 }
 
 // equalUnknownAttributes compares two unknown-attribute slices semantically.
@@ -699,20 +706,20 @@ func unmarshalAttrNextHop(b []byte) string {
 	return ""
 }
 
-// unmarshalAttrMED returns the value of MED attribute
-func unmarshalAttrMED(b []byte) uint32 {
+// unmarshalAttrMED returns the value of MED attribute, nil when malformed
+func unmarshalAttrMED(b []byte) *uint32 {
 	if len(b) != 4 {
-		return 0
+		return nil
 	}
-	return binary.BigEndian.Uint32(b)
+	return new(binary.BigEndian.Uint32(b))
 }
 
-// unmarshalAttrLocalPref returns the value of LOCAL_PREF attribute
-func unmarshalAttrLocalPref(b []byte) uint32 {
+// unmarshalAttrLocalPref returns the value of LOCAL_PREF attribute, nil when malformed
+func unmarshalAttrLocalPref(b []byte) *uint32 {
 	if len(b) != 4 {
-		return 0
+		return nil
 	}
-	return binary.BigEndian.Uint32(b)
+	return new(binary.BigEndian.Uint32(b))
 }
 
 // unmarshalAttrOTC returns the value of the Only to Customer (OTC) attribute (RFC 9234).
