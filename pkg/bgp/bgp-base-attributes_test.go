@@ -26,6 +26,7 @@ func TestUnmarshaBaseAttributes(t *testing.T) {
 					{Type: 1, ASNs: []uint32{4809}},
 				},
 				Nexthop:         "194.28.98.37",
+				MED:             new(uint32(0)),
 				Aggregator:      []byte{0, 0, 101, 32, 192, 120, 81, 136},
 				CommunityList:   []string{"0:39533", "6453:86", "6453:3000", "6453:3100", "6453:3102", "39533:49666"},
 				LgCommunityList: []string{"34872:10:211", "34872:11:1", "34872:100:49", "34872:122:1"},
