@@ -119,6 +119,37 @@ func TestEndOfRIBWireFamilies(t *testing.T) {
 	}
 }
 
+func TestEndOfRIBMPUnreachFlags(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		attr  []byte
+		valid bool
+	}{
+		{"well-known transitive", []byte{0x40, 15, 3, 0, 2, 1}, false},
+		{"missing optional", []byte{0x00, 15, 3, 0, 2, 1}, false},
+		{"transitive", []byte{0xc0, 15, 3, 0, 2, 1}, false},
+		{"partial", []byte{0xa0, 15, 3, 0, 2, 1}, false},
+		{"extended length", []byte{0x90, 15, 0, 3, 0, 2, 1}, true},
+		{"ignored low bits", []byte{0x8f, 15, 3, 0, 2, 1}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := &recordingPublisher{}
+			p := NewProducer(rec, false).(*producer)
+			rm := eorWire(t, nil, tt.attr, nil)
+			p.produceRouteMessage(bmp.Message{PeerHeader: makePeerHeader(t, bmp.PeerType0, 0), Payload: rm})
+			if !tt.valid {
+				if len(rec.msgs) != 0 {
+					t.Fatalf("flags %#x produced %d unexpected records", tt.attr[0], len(rec.msgs))
+				}
+				return
+			}
+			if len(rec.msgs) != 2 || rec.msgs[0].msgType != bmp.UnicastPrefixMsg || rec.msgs[1].msgType != bmp.EndOfRIBMsg {
+				t.Fatalf("expected unicast and control EOR records, got %+v", rec.msgs)
+			}
+		})
+	}
+}
+
 func TestEndOfRIBRejectsOrdinaryUpdates(t *testing.T) {
 	origin := []byte{0x40, 1, 1, 0}
 	empty := eorUnreach(1, 1)
